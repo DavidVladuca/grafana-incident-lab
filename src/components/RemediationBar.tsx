@@ -44,10 +44,12 @@ export function RemediationBar({ options, selectedId, onSelect }: RemediationBar
 
       <span className="remediation__sep remediation__sep--right" />
 
-      <button className={`apply-btn${ready ? ' apply-btn--ready' : ''}`} aria-disabled={!ready}>
-        <Play size={17} strokeWidth={1.6} />
-        <span className="apply-btn__label">Apply action</span>
-      </button>
+      <div className="remediation__apply">
+        <button className={`apply-btn${ready ? ' apply-btn--ready' : ''}`} aria-disabled={!ready}>
+          <Play size={17} strokeWidth={1.6} />
+          <span className="apply-btn__label">Apply action</span>
+        </button>
+      </div>
     </section>
   );
 }

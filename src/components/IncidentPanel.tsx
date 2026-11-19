@@ -11,9 +11,9 @@ function Stars({ rating }: { rating: number }) {
           <Star
             key={i}
             size={15}
-            strokeWidth={1.5}
+            strokeWidth={1}
             color={filled ? 'var(--star)' : 'var(--star-empty)'}
-            fill={filled ? 'var(--star)' : 'none'}
+            fill={filled ? 'var(--star)' : 'var(--star-empty)'}
           />
         );
       })}
