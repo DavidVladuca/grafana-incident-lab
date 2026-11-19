@@ -11,11 +11,11 @@ export function RemediationBar({ options, selectedId, onSelect }: RemediationBar
   const ready = selectedId !== null;
 
   return (
-    <section className="remediation">
+    <section className="remediation" aria-label="Repairing">
       <div className="status">
         <span className="status__dot" />
-        <span className="status__title">Investigation</span>
-        <p className="status__text">Analyze the system in Grafana and choose a remediation action.</p>
+        <span className="status__title">Repairing</span>
+        <p className="status__text">Choose and apply a remediation action for the reported problem.</p>
       </div>
 
       <span className="remediation__sep remediation__sep--left" />

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Box,
   CreditCard,
   ExternalLink,
+  FileWarning,
   Globe,
   Lock,
   Plus,
@@ -13,8 +14,10 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import type { Incident, ProblemNode } from '../data/incidents';
+import { ReportIssue } from './ReportIssue';
 
-type TabKind = 'shop' | 'checkout' | 'payments' | 'blank';
+type TabKind = 'shop' | 'checkout' | 'payments' | 'blank' | 'report';
 
 interface BrowserTab {
   id: number;
@@ -28,6 +31,7 @@ const TAB_ICONS: Record<TabKind, LucideIcon> = {
   checkout: ShoppingCart,
   payments: CreditCard,
   blank: Globe,
+  report: FileWarning,
 };
 
 const PLACEHOLDER_SRC = '/someshop-placeholder.png';
@@ -38,19 +42,53 @@ const initialTabs: BrowserTab[] = [
   { id: 3, kind: 'payments', title: 'Payments', url: 'https://www.someshop.com/payments' },
 ];
 
-export function BrowserPanel() {
+interface BrowserPanelProps {
+  incident: Incident;
+  problems: ProblemNode[];
+  /** Changes every time "Report issue" is pressed: opens (or focuses) the report tab. */
+  reportRequest: number;
+  reportedProblemId: string | null;
+  onSubmitReport: (problemId: string) => void;
+}
+
+export function BrowserPanel({
+  incident,
+  problems,
+  reportRequest,
+  reportedProblemId,
+  onSubmitReport,
+}: BrowserPanelProps) {
   const [tabs, setTabs] = useState<BrowserTab[]>(initialTabs);
   const [activeId, setActiveId] = useState<number | null>(1);
-  const [nextId, setNextId] = useState(initialTabs.length + 1);
+  const nextId = useRef(initialTabs.length + 1);
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
 
   const addTab = () => {
-    const tab: BrowserTab = { id: nextId, kind: 'blank', title: 'New Tab', url: '' };
+    const tab: BrowserTab = { id: nextId.current++, kind: 'blank', title: 'New Tab', url: '' };
     setTabs((prev) => [...prev, tab]);
     setActiveId(tab.id);
-    setNextId((n) => n + 1);
   };
+
+  // Open the "Report issue" tab, or bring it to the front if it's already open.
+  useEffect(() => {
+    if (reportRequest === 0) return;
+    const existing = tabs.find((t) => t.kind === 'report');
+    if (existing) {
+      setActiveId(existing.id);
+      return;
+    }
+    const tab: BrowserTab = {
+      id: nextId.current++,
+      kind: 'report',
+      title: 'Report issue',
+      url: `https://incidents.someshop.com/report/${incident.id}`,
+    };
+    setTabs((prev) => [...prev, tab]);
+    setActiveId(tab.id);
+    // Only react to new requests, not to tab changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportRequest]);
 
   const closeTab = (id: number) => {
     const index = tabs.findIndex((t) => t.id === id);
@@ -134,7 +172,14 @@ export function BrowserPanel() {
         </div>
 
         <div className="viewport">
-          {activeTab && activeTab.kind !== 'blank' ? (
+          {activeTab?.kind === 'report' ? (
+            <ReportIssue
+              incident={incident}
+              problems={problems}
+              submittedId={reportedProblemId}
+              onSubmit={onSubmitReport}
+            />
+          ) : activeTab && activeTab.kind !== 'blank' ? (
             <img
               className="viewport__img"
               src={PLACEHOLDER_SRC}

@@ -944,3 +944,332 @@ button:focus-visible,
     font-size: 11px;
   }
 }
+
+/* ================= Investigation steps (bottom bar, investigation stage) ================= */
+
+.isteps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.istep {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-right: 14px;
+}
+
+/* Circle plus a connector line running to the next step */
+.istep__marker {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.istep:not(:last-child) .istep__marker::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  margin: 0 -14px 0 8px;
+  background: #5e6268;
+}
+
+.istep__num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding-top: 1px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px #a9acb1;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #cfd2d6;
+}
+
+.istep--active .istep__num {
+  background: #f76d12;
+  box-shadow: 0 0 0 1px rgba(253, 227, 208, 0.85);
+  color: #1d0f05;
+}
+
+.istep__title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--text);
+}
+
+.istep__desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--text-secondary);
+}
+
+/* Report issue: the investigation stage's primary action */
+.remediation__apply--center {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding-top: 0;
+}
+
+.report-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 136px;
+  height: 38px;
+  border-radius: var(--radius);
+  border: 1px solid #8a4614;
+  background: #7a3d0f;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.report-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.report-btn:hover {
+  border-color: #a3561a;
+  background: #8c4712;
+}
+
+/* ================= Report issue page (browser tab) ================= */
+
+.report {
+  min-height: 100%;
+  background: var(--bg-panel);
+  color: var(--text);
+}
+
+.report__inner {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 28px 24px 32px;
+}
+
+.report__header {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.report__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.01em;
+}
+
+.report__subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.report__lead {
+  margin: 16px 0 12px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+/* Problems tree */
+.ptree,
+.ptree__children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ptree {
+  border: 1px solid var(--border-option);
+  border-radius: var(--radius);
+  background: var(--bg-bar);
+  overflow: hidden;
+}
+
+.ptree__group + .ptree__group {
+  border-top: 1px solid var(--border-option);
+}
+
+.ptree__category {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+}
+
+.ptree__category:hover {
+  background: #20242a;
+}
+
+.ptree__category svg {
+  flex-shrink: 0;
+  color: var(--icon-muted);
+}
+
+.ptree__chevron {
+  transition: transform 0.12s;
+}
+
+.ptree__chevron--open {
+  transform: rotate(90deg);
+}
+
+.ptree__category-label {
+  flex: 1;
+}
+
+.ptree__count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: #2a2e34;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+.ptree__children {
+  padding: 0 8px 8px 30px;
+}
+
+.ptree__problem {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  column-gap: 10px;
+  align-items: start;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  text-align: left;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.ptree__problem:hover {
+  background: #22262c;
+}
+
+.ptree__problem .option__radio {
+  margin-top: 1px;
+}
+
+.ptree__problem:hover .option__radio {
+  box-shadow: inset 0 0 0 1.5px #8d9197;
+}
+
+.ptree__problem--selected,
+.ptree__problem--selected:hover {
+  border-color: var(--accent);
+  background: #2a2621;
+}
+
+.ptree__problem--selected .option__radio,
+.ptree__problem--selected:hover .option__radio {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.ptree__problem--selected .option__radio::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ptree__problem-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ptree__problem-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text);
+}
+
+.ptree__problem-desc {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+}
+
+.report__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.report__selection {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.report__selection strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.report__done {
+  display: flex;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid #2f4a3a;
+  border-radius: var(--radius);
+  background: #17231d;
+}
+
+.report__done-icon {
+  flex-shrink: 0;
+  color: #5cc98a;
+}
+
+.report__done-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.report__done-text {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.report__done-text strong {
+  font-weight: 600;
+  color: var(--text);
+}
