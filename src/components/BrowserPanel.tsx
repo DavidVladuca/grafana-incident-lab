@@ -7,6 +7,8 @@ import {
   FileWarning,
   Globe,
   Lock,
+  Maximize2,
+  Minimize2,
   MountainSnow,
   Plus,
   RotateCw,
@@ -118,6 +120,10 @@ export function BrowserPanel({
   // Paths we navigated a frame to ourselves (back/forward), so the echo isn't pushed as a new entry.
   const expected = useRef(new Map<number, string>());
   const [address, setAddress] = useState<string | null>(null); // non-null while editing
+  const browserRef = useRef<HTMLDivElement>(null);
+  // Real browser fullscreen when available; otherwise the browser just fills the app window.
+  const [fullscreen, setFullscreen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
   const isShop = activeTab?.kind === 'shop';
@@ -147,6 +153,29 @@ export function BrowserPanel({
     // Only react to new requests, not to tab changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportRequest]);
+
+  // Keep `fullscreen` in sync when the user leaves with Esc, and let Esc close the fallback view.
+  useEffect(() => {
+    const onChange = () => setFullscreen(document.fullscreenElement === browserRef.current);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setExpanded(false);
+    document.addEventListener('fullscreenchange', onChange);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    if (fullscreen) return void document.exitFullscreen();
+    if (expanded) return setExpanded(false);
+    try {
+      await browserRef.current?.requestFullscreen();
+    } catch {
+      setExpanded(true); // fullscreen blocked (e.g. embedded preview): fill the window instead
+    }
+  };
+  const isFull = fullscreen || expanded;
 
   // Messages from shop frames.
   useEffect(() => {
@@ -225,7 +254,7 @@ export function BrowserPanel({
 
   return (
     <section className="browser-area">
-      <div className="browser">
+      <div ref={browserRef} className={`browser${expanded ? ' browser--expanded' : ''}`}>
         <div className="tabstrip">
           <div className="tabstrip__dots" aria-hidden="true">
             <span className="tabstrip__dot" style={{ background: '#f45d57' }} />
@@ -325,6 +354,15 @@ export function BrowserPanel({
               <ExternalLink size={19} strokeWidth={1.6} />
             </button>
           </form>
+          <button
+            className="toolbar__btn toolbar__btn--full"
+            aria-label={isFull ? 'Exit full screen' : 'Full screen'}
+            title={isFull ? 'Exit full screen (Esc)' : 'Full screen'}
+            aria-pressed={isFull}
+            onClick={toggleFullscreen}
+          >
+            {isFull ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
+          </button>
         </div>
 
         <div className="viewport">
