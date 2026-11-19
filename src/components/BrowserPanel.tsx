@@ -4,6 +4,7 @@ import {
   ArrowRight,
   CreditCard,
   ExternalLink,
+  FileWarning,
   Globe,
   Lock,
   MountainSnow,
@@ -13,19 +14,27 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import type { Incident, ProblemNode } from '../data/incidents';
+import { ReportIssue } from './ReportIssue';
 
-// Each tab hosts the fake shop (shop.html) in an iframe. The shop reports its
-// hash route + title via postMessage so the URL bar and tab title follow along.
+// Shop tabs host the fake shop (shop.html) in an iframe. The shop reports its hash
+// route + title via postMessage so the URL bar and tab title follow along.
+// Lab tabs ("Report issue", "New Tab") are rendered by the lab itself, never by the shop.
 const SHOP_ORIGIN = 'https://www.wintergear.com';
 const SHOP_MSG = 'wintergear:location';
 const SHOP_OPEN_MSG = 'wintergear:open';
 
+type TabKind = 'shop' | 'blank' | 'report';
+
 interface BrowserTab {
   id: number;
-  /** null = blank "New Tab" page */
+  kind: TabKind;
+  /** Shop tabs only: visited shop paths. null for lab tabs. */
   history: string[] | null;
   index: number;
   title: string;
+  /** Lab tabs only: address shown in the URL bar. */
+  url: string;
   /** Path the iframe was (re)loaded with. Changing it, or `loadKey`, reloads the frame. */
   loadPath: string;
   loadKey: number;
@@ -33,10 +42,23 @@ interface BrowserTab {
 
 const shopTab = (id: number, path: string, title: string): BrowserTab => ({
   id,
+  kind: 'shop',
   history: [path],
   index: 0,
   title,
+  url: '',
   loadPath: path,
+  loadKey: 0,
+});
+
+const labTab = (id: number, kind: 'blank' | 'report', title: string, url = ''): BrowserTab => ({
+  id,
+  kind,
+  history: null,
+  index: 0,
+  title,
+  url,
+  loadPath: '/',
   loadKey: 0,
 });
 
@@ -48,8 +70,15 @@ const initialTabs: BrowserTab[] = [
 
 const currentPath = (tab: BrowserTab) => (tab.history ? tab.history[tab.index] : null);
 const displayUrl = (path: string) => SHOP_ORIGIN + (path === '/' ? '' : path);
+/** What the URL bar shows for a tab ('' for a blank tab). */
+const tabAddress = (tab: BrowserTab) => {
+  const path = currentPath(tab);
+  return path !== null ? displayUrl(path) : tab.url;
+};
 
-function iconFor(path: string | null): LucideIcon {
+function iconFor(tab: BrowserTab): LucideIcon {
+  if (tab.kind === 'report') return FileWarning;
+  const path = currentPath(tab);
   if (path === null) return Globe;
   if (/^\/(checkout|cart)/.test(path)) return ShoppingCart;
   if (/^\/(payments|order)/.test(path)) return CreditCard;
@@ -66,7 +95,22 @@ function parseAddress(input: string): string | null {
   return `/products?q=${encodeURIComponent(text)}`;
 }
 
-export function BrowserPanel() {
+interface BrowserPanelProps {
+  incident: Incident;
+  problems: ProblemNode[];
+  /** Changes every time "Report issue" is pressed: opens (or focuses) the report tab. */
+  reportRequest: number;
+  reportedProblemId: string | null;
+  onSubmitReport: (problemId: string) => void;
+}
+
+export function BrowserPanel({
+  incident,
+  problems,
+  reportRequest,
+  reportedProblemId,
+  onSubmitReport,
+}: BrowserPanelProps) {
   const [tabs, setTabs] = useState<BrowserTab[]>(initialTabs);
   const [activeId, setActiveId] = useState<number | null>(1);
   const nextId = useRef(initialTabs.length + 1);
@@ -76,17 +120,33 @@ export function BrowserPanel() {
   const [address, setAddress] = useState<string | null>(null); // non-null while editing
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
-  const activePath = activeTab ? currentPath(activeTab) : null;
+  const isShop = activeTab?.kind === 'shop';
+  const activeAddress = activeTab ? tabAddress(activeTab) : '';
 
   const updateTab = (id: number, update: (t: BrowserTab) => BrowserTab) =>
     setTabs((prev) => prev.map((t) => (t.id === id ? update(t) : t)));
 
   const openTab = useCallback((path: string | null, focus = true) => {
     const id = nextId.current++;
-    const tab: BrowserTab = path ? shopTab(id, path, 'WinterGear') : { ...shopTab(id, '/', 'New Tab'), history: null };
+    const tab = path ? shopTab(id, path, 'WinterGear') : labTab(id, 'blank', 'New Tab');
     setTabs((prev) => [...prev, tab]);
     if (focus) setActiveId(id);
   }, []);
+
+  // Open the "Report issue" tab, or bring it to the front if it's already open.
+  useEffect(() => {
+    if (reportRequest === 0) return;
+    const existing = tabs.find((t) => t.kind === 'report');
+    if (existing) {
+      setActiveId(existing.id);
+      return;
+    }
+    const tab = labTab(nextId.current++, 'report', 'Report issue', `https://incidents.wintergear.com/report/${incident.id}`);
+    setTabs((prev) => [...prev, tab]);
+    setActiveId(tab.id);
+    // Only react to new requests, not to tab changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportRequest]);
 
   // Messages from shop frames.
   useEffect(() => {
@@ -125,7 +185,7 @@ export function BrowserPanel() {
     }
   };
 
-  /** Point the active frame at `path` without adding a joint-history entry. */
+  /** Point a tab's frame at `path` without the shop treating it as a new navigation. */
   const goTo = (tab: BrowserTab, path: string) => {
     const frame = frames.current.get(tab.id);
     if (frame?.contentWindow) {
@@ -154,7 +214,8 @@ export function BrowserPanel() {
     (document.activeElement as HTMLElement | null)?.blur();
     if (!path) return;
     if (!activeTab) return openTab(path);
-    if (!activeTab.history) {
+    if (activeTab.kind === 'report') return; // lab page: address is read-only
+    if (activeTab.kind === 'blank') {
       updateTab(activeTab.id, () => shopTab(activeTab.id, path, 'WinterGear'));
       return;
     }
@@ -174,7 +235,7 @@ export function BrowserPanel() {
 
           <div className="tabstrip__tabs" role="tablist">
             {tabs.map((tab) => {
-              const Icon = iconFor(currentPath(tab));
+              const Icon = iconFor(tab);
               const active = tab.id === activeId;
               return (
                 <div
@@ -216,7 +277,7 @@ export function BrowserPanel() {
           <button
             className="toolbar__btn"
             aria-label="Back"
-            disabled={!activeTab?.history || activeTab.index === 0}
+            disabled={!isShop || activeTab.index === 0}
             onClick={() => step(-1)}
           >
             <ArrowLeft size={20} strokeWidth={1.6} />
@@ -224,17 +285,17 @@ export function BrowserPanel() {
           <button
             className="toolbar__btn"
             aria-label="Forward"
-            disabled={!activeTab?.history || activeTab.index >= activeTab.history.length - 1}
+            disabled={!isShop || activeTab.index >= (activeTab.history?.length ?? 1) - 1}
             onClick={() => step(1)}
           >
             <ArrowRight size={20} strokeWidth={1.6} />
           </button>
-          <button className="toolbar__btn toolbar__btn--reload" aria-label="Reload" disabled={!activeTab?.history} onClick={reload}>
+          <button className="toolbar__btn toolbar__btn--reload" aria-label="Reload" disabled={!isShop} onClick={reload}>
             <RotateCw size={19} strokeWidth={1.75} />
           </button>
 
           <form className="urlbar" onSubmit={submitAddress}>
-            {activePath !== null ? (
+            {activeAddress ? (
               <Lock className="urlbar__lock" size={17} strokeWidth={1.75} />
             ) : (
               <Globe className="urlbar__lock" size={17} strokeWidth={1.75} />
@@ -244,7 +305,8 @@ export function BrowserPanel() {
               aria-label="Address"
               spellCheck={false}
               placeholder="Search or enter address"
-              value={address ?? (activePath !== null ? displayUrl(activePath) : '')}
+              readOnly={activeTab?.kind === 'report'}
+              value={address ?? activeAddress}
               onFocus={(e) => {
                 setAddress(e.target.value);
                 e.target.select();
@@ -257,8 +319,8 @@ export function BrowserPanel() {
               type="button"
               className="urlbar__ext"
               aria-label="Open page in a new window"
-              disabled={activePath === null}
-              onClick={() => activePath !== null && window.open(`/shop.html#${activePath}`, '_blank')}
+              disabled={!isShop}
+              onClick={() => isShop && window.open(`/shop.html#${currentPath(activeTab)}`, '_blank')}
             >
               <ExternalLink size={19} strokeWidth={1.6} />
             </button>
@@ -266,9 +328,10 @@ export function BrowserPanel() {
         </div>
 
         <div className="viewport">
+          {/* One frame per shop tab, kept mounted so each tab keeps its page and scroll. */}
           {tabs.map(
             (tab) =>
-              tab.history && (
+              tab.kind === 'shop' && (
                 <iframe
                   key={`${tab.id}-${tab.loadKey}`}
                   ref={(el) => {
@@ -281,20 +344,31 @@ export function BrowserPanel() {
                 />
               ),
           )}
-          {(!activeTab || !activeTab.history) && (
-            <div className="viewport__blank">
-              <span className="viewport__blank-title">{activeTab ? 'New Tab' : 'No tabs open'}</span>
-              <span>{activeTab ? 'Type wintergear.com or a search in the address bar.' : 'Open a new tab to keep exploring WinterGear.'}</span>
-              <button
-                className="viewport__blank-btn"
-                onClick={() =>
-                  activeTab ? updateTab(activeTab.id, () => shopTab(activeTab.id, '/', 'WinterGear')) : openTab('/')
-                }
-              >
-                <MountainSnow size={16} strokeWidth={1.75} />
-                Open WinterGear
-              </button>
-            </div>
+          {activeTab?.kind === 'report' ? (
+            <ReportIssue
+              incident={incident}
+              problems={problems}
+              submittedId={reportedProblemId}
+              onSubmit={onSubmitReport}
+            />
+          ) : (
+            !isShop && (
+              <div className="viewport__blank">
+                <span className="viewport__blank-title">{activeTab ? 'New Tab' : 'No tabs open'}</span>
+                <span>
+                  {activeTab ? 'Type wintergear.com or a search in the address bar.' : 'Open a new tab to keep exploring WinterGear.'}
+                </span>
+                <button
+                  className="viewport__blank-btn"
+                  onClick={() =>
+                    activeTab ? updateTab(activeTab.id, () => shopTab(activeTab.id, '/', 'WinterGear')) : openTab('/')
+                  }
+                >
+                  <MountainSnow size={16} strokeWidth={1.75} />
+                  Open WinterGear
+                </button>
+              </div>
+            )
           )}
         </div>
       </div>
