@@ -5,8 +5,8 @@ export type RequestState<T> =
   | { status: 'error'; message: string }
   | { status: 'ok'; data: T };
 
-/** Run an async call on mount; `reload` runs it again. */
-export function useRequest<T>(fn: () => Promise<T>) {
+/** Run an async call on mount and whenever `key` changes; `reload` runs it again. */
+export function useRequest<T>(fn: () => Promise<T>, key = '') {
   const [state, setState] = useState<RequestState<T>>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
@@ -23,7 +23,7 @@ export function useRequest<T>(fn: () => Promise<T>) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt]);
+  }, [attempt, key]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
   return { state, reload };

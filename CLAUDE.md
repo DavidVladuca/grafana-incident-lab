@@ -1,6 +1,6 @@
 # Grafana Incident Lab
 
-An incident-response training game. The player is an on-call engineer for a fake online store, **SomeShop**: they read customer symptoms, investigate in Grafana, then choose a remediation. This repo is the lab UI, not Grafana itself.
+An incident-response training game. The player is an on-call engineer for a fake online winter-sports store, **WinterGear**: they read customer symptoms, investigate in Grafana, then choose a remediation. This repo is the lab UI, not Grafana itself.
 
 ## Commands
 - `npm run dev` — Vite dev server on port 5173
@@ -18,7 +18,7 @@ Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), 
 ## Planned architecture (decided, not yet built)
 The fake shop is built **in this repo as a separate entry point**, shown inside `BrowserPanel` via an iframe:
 - lab UI — **stays where it is** (`src/App.tsx`, `src/components/`, `src/styles.css`). Do not move it into `src/lab/` while others are working on it; revisit once branches are merged.
-- `src/shop/` — shop app with its own entry (`shop.html`), hash router and CSS, so styles never collide with the lab. Built: Home, Checkout, Payments pages
+- `src/shop/` — shop app with its own entry (`shop.html`), hash router and CSS, so styles never collide with the lab. Built: home, catalog, product, cart, checkout, payments, orders, wishlist. Catalog data in `src/data/shop.ts`, images in `public/shop/`; cart/wishlist in `src/shop/store.ts` (localStorage, shared across tabs). Shop posts its route/title to `BrowserPanel` via postMessage (`wintergear:location`)
 - `src/sim/state.ts` — shared incident state (error rate, latency per service) in localStorage + BroadcastChannel. `startIncident(id)` runs on incident change; `applyRemediation(optionId)` exists but isn't wired to the Apply button yet
 
 The shop calls a small fake API (`/api/products`, `/api/checkout`) that reads sim state and injects errors or delay. Lab and shop communicate via `postMessage` / `BroadcastChannel`. Applying a remediation updates the sim and the shop recovers. Later the fake API can be swapped for a real backend that emits metrics to Grafana without changing shop UI.

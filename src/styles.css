@@ -419,27 +419,58 @@ button {
   text-overflow: ellipsis;
 }
 
-.urlbar__text--empty {
+.urlbar__text {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: 14.5px;
+}
+
+.urlbar__text::placeholder {
   color: var(--text-muted);
 }
 
+.urlbar:focus-within {
+  border-color: var(--accent);
+}
+
 .urlbar__ext {
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
   color: #d5d7db;
 }
 
-/* Page viewport */
-.viewport {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  background: #f7f9fc;
+.urlbar__ext:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
-.viewport__img {
+.urlbar__ext:not(:disabled):hover {
+  color: var(--text);
+}
+
+/* Page viewport */
+.viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #f4f5f7;
+}
+
+.viewport__frame {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  border: 0;
+}
+
+.viewport__frame[hidden] {
+  display: none;
 }
 
 .viewport__blank {
