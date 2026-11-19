@@ -40,7 +40,7 @@ export interface HeroSlide {
   image: string;
 }
 
-const img = (slug: string) => `/shop/products/${slug}.svg`;
+const img = (slug: string) => `/shop/products/${slug}.webp`;
 
 export const COLLECTIONS: Collection[] = [
   {
@@ -48,14 +48,14 @@ export const COLLECTIONS: Collection[] = [
     title: 'Ski Collection',
     blurb: 'Performance gear for the resort and beyond.',
     cta: 'Explore skiing',
-    image: '/shop/collection-ski.svg',
+    image: '/shop/collection-ski.webp',
   },
   {
     id: 'outerwear',
     title: 'Outerwear Collection',
     blurb: 'Premium jackets, pants, and layers built for winter conditions.',
     cta: 'Explore outerwear',
-    image: '/shop/collection-outerwear.svg',
+    image: '/shop/collection-outerwear.webp',
   },
   {
     id: 'accessories',
@@ -79,7 +79,7 @@ export const HERO_SLIDES: HeroSlide[] = [
     text: 'High-performance apparel and equipment for ski, snowboard, and alpine adventures.',
     cta: 'Shop the collection',
     href: '/products',
-    image: '/shop/hero-1.svg',
+    image: '/shop/hero-1.webp',
   },
   {
     eyebrow: 'New season',
@@ -87,7 +87,7 @@ export const HERO_SLIDES: HeroSlide[] = [
     text: 'Waterproof shells, warm insulation and merino base layers, ready for the cold.',
     cta: 'Shop outerwear',
     href: '/collections/outerwear',
-    image: '/shop/hero-2.svg',
+    image: '/shop/hero-2.webp',
   },
   {
     eyebrow: 'Free shipping over €200',
@@ -95,7 +95,7 @@ export const HERO_SLIDES: HeroSlide[] = [
     text: 'Fast delivery across Europe and free returns within 30 days.',
     cta: 'Browse all gear',
     href: '/products',
-    image: '/shop/hero-3.svg',
+    image: '/shop/hero-3.webp',
   },
 ];
 
