@@ -6,14 +6,14 @@ import { IncidentPanel } from './components/IncidentPanel';
 import { RemediationBar } from './components/RemediationBar';
 
 export default function App() {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex] = useState(0);
   const [selections, setSelections] = useState<Record<string, string>>({});
 
   const incident = incidents[activeIndex];
 
   return (
     <div className="app">
-      <Header incidents={incidents} activeIndex={activeIndex} onSelect={setActiveIndex} />
+      <Header total={incidents.length} activeIndex={activeIndex} />
 
       <main className="workspace">
         <BrowserPanel />

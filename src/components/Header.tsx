@@ -1,15 +1,16 @@
-import { Fragment } from 'react';
 import { BookOpen, CircleHelp } from 'lucide-react';
-import type { Incident } from '../data/incidents';
 import { LabLogo } from './LabLogo';
 
 interface HeaderProps {
-  incidents: Incident[];
+  /** Number of incidents in the lab. */
+  total: number;
+  /** Zero-based index of the current incident. */
   activeIndex: number;
-  onSelect: (index: number) => void;
 }
 
-export function Header({ incidents, activeIndex, onSelect }: HeaderProps) {
+export function Header({ total, activeIndex }: HeaderProps) {
+  const percent = Math.round(((activeIndex + 1) / total) * 100);
+
   return (
     <header className="header">
       <span className="header__logo">
@@ -17,21 +18,22 @@ export function Header({ incidents, activeIndex, onSelect }: HeaderProps) {
       </span>
       <span className="header__title">Grafana Incident Lab</span>
 
-      <nav className="stepper" aria-label="Incidents">
-        {incidents.map((incident, i) => (
-          <Fragment key={incident.id}>
-            {i > 0 && <span className="stepper__dash" />}
-            <button
-              className={`stepper__step${i === activeIndex ? ' stepper__step--active' : ''}`}
-              onClick={() => onSelect(i)}
-              aria-current={i === activeIndex ? 'step' : undefined}
-            >
-              <span className="stepper__num">{i + 1}</span>
-              <span className="stepper__label">Incident {incident.number}</span>
-            </button>
-          </Fragment>
-        ))}
-      </nav>
+      <div className="progress">
+        <span className="progress__label" id="lab-progress-label">
+          Progress
+        </span>
+        <div
+          className="progress__track"
+          role="progressbar"
+          aria-labelledby="lab-progress-label"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={activeIndex + 1}
+          aria-valuetext={`Incident ${activeIndex + 1} of ${total}`}
+        >
+          <span className="progress__fill" style={{ width: `${percent}%` }} />
+        </div>
+      </div>
 
       <div className="header__actions">
         <button className="header__link">
