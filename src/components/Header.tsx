@@ -13,11 +13,9 @@ export function Header({ incidents, activeIndex, onSelect }: HeaderProps) {
   return (
     <header className="header">
       <span className="header__logo">
-        <LabLogo />
+        <LabLogo size={23} />
       </span>
-      <span className="header__title">Grafana Lab</span>
-      <span className="header__sep" />
-      <span className="header__project">SomeShop — Incident Learning Lab</span>
+      <span className="header__title">Grafana Incident Lab</span>
 
       <nav className="stepper" aria-label="Incidents">
         {incidents.map((incident, i) => (

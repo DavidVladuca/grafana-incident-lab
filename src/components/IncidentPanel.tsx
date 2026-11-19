@@ -67,7 +67,7 @@ export function IncidentPanel({ incident }: { incident: Incident }) {
       </dl>
 
       <button className="grafana-btn">
-        <LabLogo size={25} />
+        <LabLogo size={18} className="grafana-btn__logo" />
         <span className="grafana-btn__label">Open Grafana</span>
         <ArrowUpRight size={20} strokeWidth={2} />
       </button>
