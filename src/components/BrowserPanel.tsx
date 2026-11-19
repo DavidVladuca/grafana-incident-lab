@@ -30,7 +30,12 @@ const TAB_ICONS: Record<TabKind, LucideIcon> = {
   blank: Globe,
 };
 
-const PLACEHOLDER_SRC = '/someshop-placeholder.png';
+// Each tab loads the fake shop (shop.html) at the matching hash route.
+const SHOP_SRC: Record<Exclude<TabKind, 'blank'>, string> = {
+  shop: '/shop.html#/',
+  checkout: '/shop.html#/checkout',
+  payments: '/shop.html#/payments',
+};
 
 const initialTabs: BrowserTab[] = [
   { id: 1, kind: 'shop', title: 'SomeShop', url: 'https://www.someshop.com' },
@@ -135,11 +140,11 @@ export function BrowserPanel() {
 
         <div className="viewport">
           {activeTab && activeTab.kind !== 'blank' ? (
-            <img
-              className="viewport__img"
-              src={PLACEHOLDER_SRC}
-              alt={`${activeTab.title} page placeholder`}
-              draggable={false}
+            <iframe
+              key={activeTab.id}
+              title={activeTab.title}
+              src={SHOP_SRC[activeTab.kind]}
+              style={{ display: 'block', width: '100%', height: '100%', border: 0 }}
             />
           ) : (
             <div className="viewport__blank">
