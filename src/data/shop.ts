@@ -29,6 +29,8 @@ export interface Collection {
   blurb: string;
   cta: string;
   image: string;
+  /** CSS background-position for wide crops (e.g. the collection page banner). */
+  focus?: string;
 }
 
 export interface HeroSlide {
@@ -62,7 +64,8 @@ export const COLLECTIONS: Collection[] = [
     title: 'Accessories',
     blurb: 'Helmets, goggles, gloves and the small things that make a big day.',
     cta: 'Explore accessories',
-    image: '/shop/collection-accessories.svg',
+    image: '/shop/collection-accessories.webp',
+    focus: 'center 64%',
   },
 ];
 

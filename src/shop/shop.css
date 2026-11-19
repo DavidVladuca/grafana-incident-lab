@@ -859,7 +859,7 @@ img {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 200px;
+  min-height: clamp(200px, 16vw, 260px);
   padding: 28px clamp(24px, 4vw, 60px);
   margin-bottom: 20px;
   border-radius: 16px;

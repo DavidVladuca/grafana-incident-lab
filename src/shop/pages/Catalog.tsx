@@ -38,7 +38,10 @@ export function ProductList({ route }: { route: Route }) {
   return (
     <section className="section">
       {collection ? (
-        <div className="banner" style={{ backgroundImage: `url(${collection.image})` }}>
+        <div
+          className="banner"
+          style={{ backgroundImage: `url(${collection.image})`, backgroundPosition: collection.focus }}
+        >
           <div>
             <span className="eyebrow">Collection</span>
             <h1>{collection.title}</h1>
@@ -272,7 +275,7 @@ const GUIDES = [
   {
     title: 'Helmet and goggle fit check',
     text: 'No gaper gap: a two-minute check to make sure your helmet and goggles work together.',
-    image: '/shop/collection-accessories.svg',
+    image: '/shop/collection-accessories.webp',
     to: '/collections/accessories',
     tag: 'Gear guide',
   },
