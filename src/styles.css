@@ -191,24 +191,25 @@ button:focus-visible,
 }
 
 .stepper__step:hover .stepper__num {
-  background: #43464c;
+  box-shadow: inset 0 0 0 1.5px #d4d6da;
+  color: #ffffff;
 }
 
 .stepper__num {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: #37393e;
-  font-size: 10.5px;
+  box-shadow: inset 0 0 0 1.5px #a9acb1;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   padding-top: 1px; /* optical: Inter digits sit ~0.5px high when box-centred */
   font-variant-numeric: tabular-nums;
-  color: #d4d6da;
-  transition: background 0.12s;
+  color: #cfd2d6;
+  transition: box-shadow 0.12s, color 0.12s;
 }
 
 .stepper__label {
@@ -221,12 +222,12 @@ button:focus-visible,
   font-weight: 500;
 }
 
-/* Dark numeral on orange: 8:1 contrast instead of white's ~2.6:1 */
+/* Active: solid orange with a thin light ring and a dark numeral */
 .stepper__step--active .stepper__num,
 .stepper__step--active:hover .stepper__num {
-  background: var(--accent);
-  box-shadow: none;
-  color: #1d1206;
+  background: #f76d12;
+  box-shadow: 0 0 0 1px rgba(253, 227, 208, 0.85);
+  color: #1d0f05;
 }
 
 /* "You are here" bar sits on the header's bottom edge, like a nav tab */
@@ -245,7 +246,7 @@ button:focus-visible,
   width: 40px;
   height: 1px;
   margin: 0 24px;
-  background: #35383d;
+  background: #33373d;
 }
 
 .header__actions {
