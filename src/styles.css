@@ -446,6 +446,24 @@ button:focus-visible,
   margin-left: 2px;
 }
 
+.toolbar__btn--full {
+  margin-left: 8px;
+  color: var(--icon);
+}
+
+/* Full screen: real Fullscreen API, or the fallback that fills the app window. */
+.browser:fullscreen,
+.browser--expanded {
+  border: 0;
+  border-radius: 0;
+}
+
+.browser--expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
 .toolbar__btn--reload {
   color: var(--icon);
 }
@@ -490,29 +508,66 @@ button:focus-visible,
   text-overflow: ellipsis;
 }
 
-.urlbar__text--empty {
+/* The address is an <input> so it can be edited; reset its native look. */
+.urlbar__text {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.urlbar__text::placeholder {
   color: var(--text-tertiary);
 }
 
+.urlbar:focus-within {
+  border-color: var(--accent);
+}
+
 .urlbar__ext {
+  display: grid;
+  place-items: center;
   width: 14px;
   height: 14px;
   flex-shrink: 0;
   color: var(--icon);
 }
 
-/* Page viewport */
-.viewport {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  background: #f7f9fc;
+.urlbar__ext svg {
+  width: 14px;
+  height: 14px;
 }
 
-.viewport__img {
+.urlbar__ext:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.urlbar__ext:not(:disabled):hover {
+  color: var(--text);
+}
+
+/* Page viewport */
+.viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto; /* the lab's Report issue page scrolls; shop frames scroll themselves */
+  background: #f4f5f7;
+}
+
+.viewport__frame {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  border: 0;
+}
+
+.viewport__frame[hidden] {
+  display: none;
 }
 
 .viewport__blank {

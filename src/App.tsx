@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { startIncident } from './sim/state';
 import { incidents, investigationSteps, problemTree } from './data/incidents';
 import { Header } from './components/Header';
 import { BrowserPanel } from './components/BrowserPanel';
@@ -18,6 +19,9 @@ export default function App() {
   const [selections, setSelections] = useState<Record<string, string>>({});
 
   const incident = incidents[activeIndex];
+
+  // Break the fake shop in the way the active incident describes.
+  useEffect(() => startIncident(incident.id), [incident.id]);
 
   const submitReport = (problemId: string) => {
     setReportedProblemId(problemId);
