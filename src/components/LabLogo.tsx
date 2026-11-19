@@ -1,4 +1,5 @@
-// Grafana logo (public/grafana-logo.png, 500×520).
+// Grafana logo (public/grafana-logo.png, 500×520), used on the Open Grafana button.
+// The app logo in the header is public/lab-logo.png.
 export function LabLogo({ size = 22, className }: { size?: number; className?: string }) {
   return (
     <img

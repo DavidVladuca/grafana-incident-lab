@@ -1,5 +1,4 @@
 import { BookOpen, CircleHelp } from 'lucide-react';
-import { LabLogo } from './LabLogo';
 
 interface HeaderProps {
   /** Number of incidents in the lab. */
@@ -14,7 +13,7 @@ export function Header({ total, activeIndex }: HeaderProps) {
   return (
     <header className="header">
       <span className="header__logo">
-        <LabLogo size={23} />
+        <img src="/lab-logo.png" width={26} height={26} alt="" draggable={false} />
       </span>
       <span className="header__title">Grafana Incident Lab</span>
 
