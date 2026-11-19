@@ -555,7 +555,7 @@ img {
 
 .hero {
   position: relative;
-  height: clamp(250px, 23vw, 330px);
+  height: clamp(310px, 23vw, 340px);
   border-radius: 16px;
   overflow: hidden;
   background: #e9edf2;
@@ -567,6 +567,7 @@ img {
   inset: 0;
   display: flex;
   align-items: center;
+  padding-bottom: 48px; /* keeps the CTA clear of the carousel dots */
   background-size: cover;
   background-position: center 30%;
   opacity: 0;
@@ -633,7 +634,7 @@ img {
 .hero__dots {
   position: absolute;
   left: clamp(24px, 5vw, 78px);
-  bottom: 20px;
+  bottom: 18px;
   display: flex;
   gap: 8px;
 }
