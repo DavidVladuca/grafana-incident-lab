@@ -972,31 +972,33 @@ button:focus-visible,
 .istep:not(:last-child) .istep__marker::after {
   content: '';
   flex: 1;
-  height: 1px;
-  margin: 0 -14px 0 8px;
-  background: #5e6268;
+  height: 2px;
+  /* runs edge-to-edge: from this circle to the next one (cancels the column's right padding) */
+  margin-right: -14px;
+  background: #666b72;
 }
 
 .istep__num {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
   padding-top: 1px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px #a9acb1;
+  background: var(--bg-bar);
+  box-shadow: inset 0 0 0 2px #878b92;
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: #cfd2d6;
+  color: #e3e5e8;
 }
 
 .istep--active .istep__num {
-  background: #f76d12;
-  box-shadow: 0 0 0 1px rgba(253, 227, 208, 0.85);
+  background: #f97d0e;
+  box-shadow: none;
   color: #1d0f05;
 }
 
@@ -1272,4 +1274,48 @@ button:focus-visible,
 .report__done-text strong {
   font-weight: 600;
   color: var(--text);
+}
+
+/* ================= Repairing stage: green accent ================= */
+
+.remediation--repairing {
+  --stage: #3fb950;
+  --stage-tint: #1b2a21;
+}
+
+.remediation--repairing .status__dot {
+  background: var(--stage);
+}
+
+.remediation--repairing .option--selected,
+.remediation--repairing .option--selected:hover {
+  border-color: var(--stage);
+  background: var(--stage-tint);
+}
+
+.remediation--repairing .option--selected .option__radio,
+.remediation--repairing .option--selected:hover .option__radio {
+  box-shadow: inset 0 0 0 1.5px var(--stage);
+}
+
+.remediation--repairing .option--selected .option__radio::after {
+  background: var(--stage);
+}
+
+/* Disabled Apply: muted green (mirrors the muted brown of the investigation stage) */
+.remediation--repairing .apply-btn {
+  border-color: #2a4a33;
+  background: #1d3324;
+  color: #7fa58a;
+}
+
+.remediation--repairing .apply-btn--ready {
+  border-color: #2ea043;
+  background: #238636;
+  color: #ffffff;
+}
+
+.remediation--repairing .apply-btn--ready:hover {
+  border-color: #3fb950;
+  background: #2ea043;
 }

@@ -1,4 +1,4 @@
-import { Play } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
 import type { InvestigationStep } from '../data/incidents';
 
 interface InvestigationBarProps {
@@ -42,7 +42,7 @@ export function InvestigationBar({ steps, activeStep, onReport }: InvestigationB
 
       <div className="remediation__apply remediation__apply--center">
         <button className="report-btn" onClick={onReport}>
-          <Play size={17} strokeWidth={1.6} />
+          <TriangleAlert size={17} strokeWidth={1.8} />
           <span>Report issue</span>
         </button>
       </div>

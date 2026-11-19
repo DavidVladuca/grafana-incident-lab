@@ -11,7 +11,7 @@ export function RemediationBar({ options, selectedId, onSelect }: RemediationBar
   const ready = selectedId !== null;
 
   return (
-    <section className="remediation" aria-label="Repairing">
+    <section className="remediation remediation--repairing" aria-label="Repairing">
       <div className="status">
         <span className="status__dot" />
         <span className="status__title">Repairing</span>
