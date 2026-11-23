@@ -12,6 +12,13 @@
     "obs:reset": "node server/scripts/obs.mjs reset",
     "obs:logs": "node server/scripts/obs.mjs logs",
     "obs:smoke": "node server/scripts/smoke.mjs",
+    "sim:up": "node server/scripts/sim.mjs up",
+    "sim:down": "node server/scripts/sim.mjs down",
+    "sim:dev": "node --watch server/sim/main.ts",
+    "sim:run": "node server/scripts/sim.mjs run",
+    "sim:state": "node server/scripts/sim.mjs state",
+    "sim:scenario": "node server/scripts/sim.mjs scenario",
+    "sim:status": "node server/scripts/sim.mjs status",
     "test": "vitest run"
   },
   "dependencies": {

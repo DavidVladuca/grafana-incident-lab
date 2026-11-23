@@ -19,7 +19,17 @@ function parseEnv(text) {
 
 /** Create server/.env from .env.example (with a random admin password) if it is missing. */
 export function ensureEnv() {
-  if (existsSync(envFile)) return;
+  if (existsSync(envFile)) {
+    // Pick up settings added to .env.example after .env was created (never touches existing values).
+    const have = parseEnv(readFileSync(envFile, 'utf8'));
+    const missing = Object.entries(parseEnv(readFileSync(join(serverDir, '.env.example'), 'utf8'))).filter(([k]) => !(k in have));
+    if (missing.length) {
+      const text = readFileSync(envFile, 'utf8');
+      writeFileSync(envFile, text + (text.endsWith('\n') ? '' : '\n') + missing.map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
+      console.log(`Added to server/.env: ${missing.map(([k]) => k).join(', ')}`);
+    }
+    return;
+  }
   const example = readFileSync(join(serverDir, '.env.example'), 'utf8');
   const password = randomBytes(9).toString('base64url');
   writeFileSync(envFile, example.replace(/^GRAFANA_ADMIN_PASSWORD=.*$/m, `GRAFANA_ADMIN_PASSWORD=${password}`));

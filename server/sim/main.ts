@@ -1,27 +1,27 @@
-// THROWAWAY (item 2): sends one gauge, one span and one log to prove the pipe end to end.
-// Replaced by the real entry point in item 3.
+// telemetry-sim entry point: config, runner (tick loop) and control API.
 
-import { Exporter } from './emit/exporter.ts';
-import { DEFAULT_CONTEXT } from './emit/otlp.ts';
-import { MetricRegistry } from './emit/registry.ts';
-import type { ResourceDesc } from './emit/types.ts';
-import { IdGen } from './util/ids.ts';
-import { Rng } from './util/rng.ts';
+import { createApi } from './api.ts';
+import { Runner } from './runner.ts';
 
 const endpoint = process.env.OTLP_ENDPOINT ?? 'http://127.0.0.1:4318';
-const runId = `pipe-${Date.now()}`;
-const resource: ResourceDesc = { service: 'shop-api', version: '2026.10.4', instance: 'shop-api-pipecheck-x1abc' };
-const exporter = new Exporter({ endpoint, context: () => ({ runId, ...DEFAULT_CONTEXT }) });
-const ids = new IdGen(new Rng(runId));
-const now = Date.now();
-const traceId = ids.traceId();
-const spanId = ids.spanId();
+const port = Number(process.env.SIM_PORT ?? 4400);
+const bind = process.env.SIM_BIND ?? '127.0.0.1';
 
-const reg = new MetricRegistry(resource, now - 60_000);
-reg.gauge('v8js.memory.heap.used', 'By').set(150 * 1024 * 1024);
-exporter.metrics(reg.collect(now));
-exporter.spans([{ resource, traceId, spanId, name: 'GET /api/products', kind: 'server', startMs: now - 40, endMs: now, attrs: { 'http.request.method': 'GET', 'http.route': '/api/products', 'http.response.status_code': 200 } }]);
-exporter.logs([{ resource, timeMs: now, severity: 'INFO', body: 'GET /api/products 200 40ms', attrs: { 'http.route': '/api/products' }, traceId, spanId }]);
-await exporter.flush();
-console.log(JSON.stringify({ runId, traceId, stats: exporter.stats }));
-process.exitCode = exporter.stats.lastError ? 1 : 0;
+const runner = new Runner({ endpoint });
+const server = createApi(runner);
+server.listen(port, bind, () => console.log(`telemetry-sim control API on http://${bind}:${port}, sending OTLP to ${endpoint}`));
+
+if ((process.env.SIM_AUTOSTART ?? '1') !== '0') {
+  const seed = process.env.SIM_SEED;
+  const started = await runner.start({ ...(seed ? { seed } : {}) });
+  if (started.ok) console.log(`run ${started.value.runId} started with ${started.value.backfillMinutes} minutes of backfill`);
+  else console.error('could not start the default run:', started.errors);
+}
+
+const shutdown = () => {
+  runner.stop();
+  server.close();
+  setTimeout(() => process.exit(0), 200).unref();
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

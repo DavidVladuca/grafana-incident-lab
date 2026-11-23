@@ -93,6 +93,30 @@ services:
       retries: 20
     networks: [lab-net]
 
+  # Step 2: synthetic telemetry generator. Start with `npm run sim:up` (after `npm run obs:up`).
+  telemetry-sim:
+    image: node:${SIM_NODE_VERSION}
+    profiles: [sim]
+    <<: *restart
+    working_dir: /app
+    command: ["node", "/app/server/sim/main.ts"]
+    environment:
+      OTLP_ENDPOINT: http://otel-collector:4318
+      SIM_BIND: 0.0.0.0
+      SIM_PORT: "4400"
+    ports:
+      - "127.0.0.1:${SIM_PORT:-4400}:4400"
+    volumes:
+      - ./sim:/app/server/sim:ro
+      - ../src/sim:/app/src/sim:ro
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4400/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [lab-net]
+
 networks:
   lab-net:
     name: lab-net
