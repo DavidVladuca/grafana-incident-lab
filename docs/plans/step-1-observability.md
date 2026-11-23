@@ -6,14 +6,14 @@ Step 1 does **not** produce lab telemetry, inject issues or touch the lab UI. It
 
 ## Definition of done
 
-- [ ] `npm run obs:up` starts the stack on a clean machine (Windows + Docker Desktop) and returns when every service is ready.
-- [ ] Grafana opens at `http://localhost:3000` with Prometheus, Loki and Tempo already configured, each passing its health check.
-- [ ] A player can open Grafana without logging in and use Explore. Authors log in as admin.
-- [ ] `npm run obs:smoke` sends one metric, one log and one trace through the collector, then confirms all three can be queried, and that the log links to the trace by trace ID.
-- [ ] From a trace in Grafana you can jump to its logs; from a log line you can jump to its trace.
-- [ ] `npm run obs:reset` wipes all stored telemetry and returns to an empty stack.
+- [x] `npm run obs:up` starts the stack on a clean machine (Windows + Docker Desktop) and returns when every service is ready.
+- [x] Grafana opens at `http://localhost:3000` with Prometheus, Loki and Tempo already configured, each passing its health check.
+- [x] A player can open Grafana without logging in and use Explore. Authors log in as admin.
+- [x] `npm run obs:smoke` sends one metric, one log and one trace through the collector, then confirms all three can be queried, and that the log links to the trace by trace ID.
+- [x] From a trace in Grafana you can jump to its logs; from a log line you can jump to its trace.
+- [x] `npm run obs:reset` wipes all stored telemetry and returns to an empty stack.
 - [ ] `docs/telemetry-conventions.md` is agreed by both of us.
-- [ ] `server/README.md` explains how to run, reset and troubleshoot.
+- [x] `server/README.md` explains how to run, reset and troubleshoot.
 
 ## Architecture
 
@@ -227,12 +227,21 @@ We commit straight to `main`, no PRs. Each item below is one commit or a small g
 
 Items 2–5 are sequential and sit in `server/`; item 6 can be written in parallel by the other person, since it's the part they'll consume.
 
-## Open decisions (settle before item 4)
+## Decisions (settled before item 4)
+
+1. **Players reach Grafana in a new browser tab** (not an iframe); `allow_embedding` stays on.
+2. **Players are anonymous Viewers with Explore**; authors log in as admin (password from `server/.env`).
+3. **Release display names:** not decided yet; placeholder table in `docs/telemetry-conventions.md` marked TODO.
+4. **One region in the fiction: `eu-west-1`.**
+
+<details><summary>Original options</summary>
 
 1. **How players reach Grafana:** a new browser tab, or an iframe inside the lab UI. The iframe keeps everything in one window but costs screen space and needs `allow_embedding`. Recommendation: new tab first; the config already allows switching later.
 2. **Player permissions:** anonymous Viewer with Explore (recommended), or anonymous Editor so players can build their own dashboards.
 3. **Release display names:** the version strings each internal release maps to (e.g. `new-safe` → `2026.11.3`).
 4. **Regions in the fiction:** one region, or EU + US from the start.
+
+</details>
 
 ## Risks
 
