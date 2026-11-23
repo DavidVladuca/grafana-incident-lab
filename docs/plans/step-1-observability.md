@@ -67,6 +67,8 @@ server/
         internal/stack-health.json   # authors only
         incidents/                   # empty, filled in later steps
   scripts/
+    obs.mjs                          # compose wrapper used by npm obs:* scripts
+    lib.mjs                          # shared env/endpoint helpers
     wait-ready.mjs
     smoke.mjs
 .gitattributes                       # NEW: force LF for yaml/json/mjs
@@ -83,7 +85,7 @@ Pin every image to an exact tag in `.env` (never `latest`), so both machines run
 | Grafana | `grafana/grafana` | 11.x | 3000 | 512 MiB |
 | Prometheus | `prom/prometheus` | 3.0 | 9090 | 1 GiB |
 | Loki | `grafana/loki` | 3.0 | 3100 | 1 GiB |
-| Tempo | `grafana/tempo` | 2.4 | 3200 | 1 GiB |
+| Tempo | `grafana/tempo` | 2.4 (built against 3.1) | 3200 | 1 GiB |
 | OTel Collector | `otel/opentelemetry-collector-contrib` | recent | 4317, 4318, 13133 | 512 MiB |
 
 All ports bind to `127.0.0.1` so nothing is reachable from the network. Memory caps keep the stack from starving the lab services we'll add later, which will have deliberately tight limits of their own. Docker Desktop needs at least 6 GB assigned.
@@ -115,8 +117,8 @@ All ports bind to `127.0.0.1` so nothing is reachable from the network. Memory c
 
 ### Tempo — `tempo/config.yaml`
 
-- Monolithic mode, local storage in a named volume, `block_retention: 48h`.
-- OTLP gRPC receiver on 4317 (internal only).
+- Monolithic mode (default `target: all`, no Kafka needed), local storage in a named volume. Pinned to Tempo 3.x, where the 2.x `compactor:` and `ingester:` blocks no longer exist: retention is `overrides.defaults.compaction.block_retention` plus `backend_scheduler.provider.compaction.compaction.block_retention` and `backend_worker.compaction.block_retention` (all `48h`).
+- OTLP gRPC receiver on 4317 (internal only). Startup logs contain harmless `no jobs found` / `empty ring` noise from the single-binary scheduler.
 - `metrics_generator` with `service-graphs` and `span-metrics` processors, remote-writing to Prometheus, with exemplars on. This gives Grafana a service map and RED metrics from traces for free in later steps.
 - Enable both processors in `overrides.defaults`.
 
@@ -166,7 +168,7 @@ All ports bind to `127.0.0.1` so nothing is reachable from the network. Memory c
 
 ### Scripts
 
-**`wait-ready.mjs`** polls until all return 200 or a timeout expires, printing which service is still waiting: Grafana `/api/health`, Prometheus `/-/ready`, Loki `/ready`, Tempo `/ready`, collector `:13133`.
+**`obs.mjs`** wraps `docker compose` for `obs:up/down/reset/logs` (creates `server/.env` from `.env.example` with a random admin password if missing). **`wait-ready.mjs`** polls the services defined in the compose file until all return 200 or a timeout expires, printing which service is still waiting: Grafana `/api/health`, Prometheus `/-/ready`, Loki `/ready`, Tempo `/ready`, collector `:13133`.
 
 **`smoke.mjs`**, zero dependencies (uses `fetch` and OTLP/HTTP JSON):
 

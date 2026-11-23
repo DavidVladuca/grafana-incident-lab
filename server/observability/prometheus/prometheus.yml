@@ -1,0 +1,45 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+storage:
+  tsdb:
+    # The step 2 generator may emit late or backdated samples; without this they are dropped silently.
+    out_of_order_time_window: 30m
+
+otlp:
+  # Resource attributes promoted to labels. Must match docs/telemetry-conventions.md.
+  # service.name -> job and service.instance.id -> instance are always promoted.
+  # Everything else stays in target_info.
+  promote_resource_attributes:
+    - service.namespace
+    - service.version
+    - deployment.environment.name
+    - cloud.region
+    - lab.run_id
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8888"]
+
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
+  - job_name: tempo
+    static_configs:
+      - targets: ["tempo:3200"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  # Placeholder for the lab controller (later step):
+  # - job_name: lab-controller
+  #   static_configs:
+  #     - targets: ["lab-controller:8080"]
