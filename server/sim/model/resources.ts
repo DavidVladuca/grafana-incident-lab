@@ -268,7 +268,7 @@ export function solve(inp: SolveInput): Conditions {
       const util = Math.min(1, pr.busy / Math.max(1, pod.config.poolPerReplica));
       const rej = scale < 1 ? (1 - scale) * CAL.pool.rejectAggression * Math.max(util, 0.25) : 0;
       nextReject.set(pod, rej);
-      const admitted = Math.max(0, 1 - pr.abandonFrac - rej - (pbOn ? pbRes.abandonFrac : 0));
+      const admitted = (1 - pr.abandonFrac) * (1 - rej) * (1 - (pbOn ? pbRes.abandonFrac : 0));
       for (const r of ROUTES) {
         const a = rates[r] * e.connProb[r] * admitted;
         dbCores += (a * e.cpuPerReq[r]) / 1000;
@@ -331,7 +331,7 @@ export function solve(inp: SolveInput): Conditions {
       gc: { share: gcShare, pauseMs: pod.gc.lastMajorPauseMs },
       pool: { cap: pod.config.poolPerReplica, busy: pr.busy, detMs: pr.detWaitMs, stochMs: pr.stochWaitMs, abandon: pr.abandonFrac, reject: rej, maxWaitMs: CAL.pool.acquireTimeoutMs, rho: pr.rho, pending: pr.nextQueue },
       breaker: { state: pod.breaker.state, probeFrac },
-      admitted: Math.max(0, 1 - pr.abandonFrac - rej),
+      admitted: (1 - pr.abandonFrac) * (1 - rej) * (1 - (pbOn ? pbRes.abandonFrac : 0)),
     };
   });
 

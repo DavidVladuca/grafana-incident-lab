@@ -128,3 +128,23 @@ export function lastValues(sink: MemorySink, f: MetricFilter, toMs: number): num
   }
   return [...byKey.values()].filter((p) => p.timeMs >= toMs - 15_000).map((p) => p.value!);
 }
+
+// ---- evidence-test helpers
+
+/** Series of a metric as segments (one per container incarnation), in time order. */
+export function segmentsOf(sink: MemorySink, f: MetricFilter): MetricPoint[][] {
+  return segments(sink, f).map((s) => s.points.sort((a, b) => a.timeMs - b.timeMs));
+}
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+
+/** True when some container's heap grew by at least `factor` between its first and last samples. */
+export function heapRises(sink: MemorySink, factor = 1.4): boolean {
+  return segmentsOf(sink, { name: 'v8js.memory.heap.used' }).some((s) => s.length >= 20 && mean(s.slice(-5).map((p) => p.value!)) > factor * mean(s.slice(0, 5).map((p) => p.value!)));
+}
+
+/** Seconds of the run (relative to its start) at which the first OOMKilled event happened, or null. */
+export function firstOomSec(sink: MemorySink, startMs: number): number | null {
+  const o = logsOf(sink, 'k8s-events', 'OOMKilled')[0];
+  return o ? (o.timeMs - startMs) / 1000 : null;
+}

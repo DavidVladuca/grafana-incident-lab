@@ -6,7 +6,7 @@
 
 import { validateScenario, validateState, type Scenario, type SystemState } from '../../src/sim/contract.ts';
 import { CAL, MIB } from './calibration.ts';
-import { buildRequestLogs, POSTGRES_SOURCE } from './emit/logs.ts';
+import { buildPgEventLogs, buildRequestLogs, POSTGRES_SOURCE } from './emit/logs.ts';
 import { PGBOUNCER_SOURCE, recordPgBouncer, recordRedis, REDIS_SOURCE, pgbouncerLog, redisLog } from './emit/sidecars.ts';
 import { deploymentMetrics, recordPodMetrics } from './emit/podMetrics.ts';
 import { recordAborted, recordPgRequest, recordPodRequest, phaseAt, DB_NAMESPACE } from './emit/requestMetrics.ts';
@@ -15,7 +15,7 @@ import { buildTrace } from './emit/traces.ts';
 import type { LogRecord, ResourceDesc, Sink, SpanRecord } from './emit/types.ts';
 import { stepMemory } from './model/memory.ts';
 import { cacheHit as cacheHitAt, expiryTimes, keyFill } from './model/cache.ts';
-import { abortRec, failRecDbLost, rateLimitedRec, resetSeq, simulateRequest, type Rec } from './model/request.ts';
+import { abortRec, failRecDbLost, rateLimitedRec, simulateRequest, type Rec } from './model/request.ts';
 import { PROVIDER_ADDRESS, solve, type Conditions, type PodCond } from './model/resources.ts';
 import type { Pod, Transition } from './model/runtime.ts';
 import { Timeline, Topology, type K8sEvent } from './model/topology.ts';
@@ -79,7 +79,10 @@ export class Engine {
   private cacheTick = { hits: 0, misses: 0 };
   private rngInfra: Rng;
   private nextPgbStats = 0;
+  private seq = 0;
   private errorTraceBudget = CAL.sampling.errorTraceCapPerTick;
+  private errorTraced = new Map<string, number>();
+  private pgEventLogged = new Map<string, number>();
   private lastRates = { total: 0 };
   private lastSample = new Map<string, { cpuCores: number; rps: number }>();
   private lastConditions: Conditions | null = null;
@@ -93,7 +96,6 @@ export class Engine {
     this.state = opts.state;
     this.scenario = opts.scenario;
     this.sink = opts.sink;
-    resetSeq();
     const root = new Rng(this.seed);
     this.traffic = new Traffic(root.fork('traffic'));
     this.rngHeap = root.fork('heap');
@@ -101,7 +103,8 @@ export class Engine {
     this.rngReq = root.fork('requests');
     this.rngSample = root.fork('sampling');
     this.rngTrace = root.fork('trace-shape');
-    this.traceIds = new IdGen(root.fork('trace-ids'));
+    // Trace IDs also depend on the run ID, so two runs that reuse a seed (the smoke test does) never share a trace in Tempo.
+    this.traceIds = new IdGen(root.fork(`trace-ids/${this.runId}`));
     this.pgRegistry = new MetricRegistry(POSTGRES_SOURCE, opts.startMs);
     this.rngInfra = root.fork('infra');
     if (opts.state.cache === 'naive-5min') this.redisReg = new MetricRegistry(REDIS_SOURCE, opts.startMs - 3_600_000);
@@ -122,12 +125,17 @@ export class Engine {
   }
 
   private k8sEvent(timeMs: number, e: K8sEvent): void {
+    const attrs: Record<string, string> = { 'k8s.namespace.name': 'wintergear', 'k8s.event.reason': e.reason, 'k8s.event.type': e.type, 'k8s.object.kind': e.kind, 'k8s.object.name': e.name };
+    if (e.kind === 'Pod') {
+      const pod = this.topology.pods.find((p) => p.name === e.name);
+      if (pod) attrs['k8s.pod.label.version'] = pod.spec.version;
+    }
     this.logs.push({
       resource: EVENT_SOURCE,
       timeMs,
       severity: e.type === 'Warning' ? 'WARN' : 'INFO',
       body: e.message,
-      attrs: { 'k8s.namespace.name': 'wintergear', 'k8s.event.reason': e.reason, 'k8s.event.type': e.type, 'k8s.object.kind': e.kind, 'k8s.object.name': e.name },
+      attrs,
     });
   }
 
@@ -141,16 +149,20 @@ export class Engine {
     }
   }
 
+  /** Keep an error trace if the per-tick and per-type budgets allow. */
+  private takeErrorTrace(type: string): boolean {
+    if (this.errorTraceBudget <= 0) return false;
+    const used = this.errorTraced.get(type) ?? 0;
+    if (used >= CAL.sampling.errorTraceCapPerType) return false;
+    this.errorTraced.set(type, used + 1);
+    this.errorTraceBudget--;
+    return true;
+  }
+
   private maybeTraceAbort(rec: Rec): void {
     if (rec.traced) return;
-    // Abandoned payment calls are what the restart evidence is about: keep those traces first.
-    if (rec.payment && this.errorTraceBudget > 0) {
-      rec.traced = true;
-      this.errorTraceBudget--;
-    } else if (this.errorTraceBudget > CAL.sampling.errorTraceCapPerTick / 2) {
-      rec.traced = true;
-      this.errorTraceBudget--;
-    }
+    // Abandoned payment calls are what the restart evidence is about: they get their own budget.
+    if (this.takeErrorTrace(rec.payment ? 'aborted_payment' : 'aborted')) rec.traced = true;
   }
 
   // ------------------------------------------------------------ control
@@ -202,10 +214,7 @@ export class Engine {
         for (const rec of this.pending) {
           if (rec.endMs > from && rec.conn.some((iv) => iv[0] < from && (iv[1] === 0 || iv[1] > from))) {
             failRecDbLost(rec, from);
-            if (!rec.traced && this.errorTraceBudget > 0) {
-              rec.traced = true;
-              this.errorTraceBudget--;
-            }
+            if (!rec.traced && this.takeErrorTrace('db_connection_lost')) rec.traced = true;
           }
         }
       });
@@ -291,6 +300,8 @@ export class Engine {
     const dtMs = t1 - t0;
     const dtSec = dtMs / 1000;
     this.errorTraceBudget = CAL.sampling.errorTraceCapPerTick;
+    this.errorTraced.clear();
+    this.pgEventLogged.clear();
     this.timeline.runUntil(t1);
     this.topology.prune(t0 - 60_000);
 
@@ -348,34 +359,6 @@ export class Engine {
       if (l) l.push(a);
       else byPod.set(a.pod, [a]);
     }
-    const memResults = new Map<Pod, ReturnType<typeof stepMemory>>();
-    const inflightByPod = new Map<Pod, number>();
-    for (const r of this.pending) inflightByPod.set(r.pod, (inflightByPod.get(r.pod) ?? 0) + 1);
-    const rehome: Arrival[] = [];
-    for (const p of pods) {
-      if (p.endMs !== undefined || p.startedMs > t1 || p.phase === 'down' || p.phase === 'gone') continue;
-      const w = win.get(p);
-      const mine = byPod.get(p) ?? [];
-      const mem = stepMemory(p, mine.length, inflightByPod.get(p) ?? 0, w?.a ?? t0, w ? w.b - w.a : 0, this.rngHeap);
-      memResults.set(p, mem);
-      p.served += mine.length * mem.survivedFraction;
-      if (mem.oomAtMs !== undefined) {
-        this.topology.oomKill(p, mem.oomAtMs);
-        const keep: Arrival[] = [];
-        for (const a of mine) (a.startMs <= mem.oomAtMs ? keep : rehome).push(a);
-        byPod.set(p, keep);
-        win.set(p, { a: w!.a, b: mem.oomAtMs });
-      }
-    }
-    for (const a of rehome) {
-      const others = serving.filter((p) => p.endMs === undefined && win.get(p) && win.get(p)!.b > a.startMs);
-      if (!others.length) continue;
-      const pod = others[Math.floor(this.rngArrive.float() * others.length)]!;
-      a.pod = pod;
-      a.startMs = Math.max(a.startMs, win.get(pod)!.a);
-      byPod.get(pod)!.push(a);
-    }
-
     // ---- checkout rate limit: excess requests get a 429 and never reach the pool
     const limited: Arrival[] = [];
     const nServing = Math.max(1, serving.filter((p) => p.endMs === undefined).length);
@@ -405,6 +388,34 @@ export class Engine {
       }
     }
 
+    const memResults = new Map<Pod, ReturnType<typeof stepMemory>>();
+    const inflightByPod = new Map<Pod, number>();
+    for (const r of this.pending) inflightByPod.set(r.pod, (inflightByPod.get(r.pod) ?? 0) + 1);
+    const rehome: Arrival[] = [];
+    for (const p of pods) {
+      if (p.endMs !== undefined || p.startedMs > t1 || p.phase === 'down' || p.phase === 'gone') continue;
+      const w = win.get(p);
+      const mine = byPod.get(p) ?? [];
+      const mem = stepMemory(p, mine.length, inflightByPod.get(p) ?? 0, w?.a ?? t0, w ? w.b - w.a : 0, this.rngHeap);
+      memResults.set(p, mem);
+      p.served += mine.length * mem.survivedFraction;
+      if (mem.oomAtMs !== undefined) {
+        this.topology.oomKill(p, mem.oomAtMs);
+        const keep: Arrival[] = [];
+        for (const a of mine) (a.startMs <= mem.oomAtMs ? keep : rehome).push(a);
+        byPod.set(p, keep);
+        win.set(p, { a: w!.a, b: mem.oomAtMs });
+      }
+    }
+    for (const a of rehome) {
+      const others = serving.filter((p) => p.endMs === undefined && win.get(p) && win.get(p)!.b > a.startMs);
+      if (!others.length) continue;
+      const pod = others[Math.floor(this.rngArrive.float() * others.length)]!;
+      a.pod = pod;
+      a.startMs = Math.max(a.startMs, win.get(pod)!.a);
+      byPod.get(pod)!.push(a);
+    }
+
     // ---- resource conditions for this tick
     const podInputs = serving
       .filter((p) => byPod.has(p) || win.has(p))
@@ -428,13 +439,10 @@ export class Engine {
     for (const a of limited) {
       const pc = condOf.get(a.pod);
       if (!pc) continue;
-      const rec = rateLimitedRec(pc, a.route, a.startMs, a.attempt, a.afterAmbiguous, this.rngReq);
+      const rec = rateLimitedRec(pc, a.route, a.startMs, a.attempt, a.afterAmbiguous, this.rngReq, this.seq++);
       this.stats.requests++;
       rec.traced = this.rngSample.float() < CAL.sampling.traceHead;
-      if (!rec.traced && this.errorTraceBudget > CAL.sampling.errorTraceCapPerTick * 0.8) {
-        rec.traced = true;
-        this.errorTraceBudget--;
-      }
+      if (!rec.traced && this.takeErrorTrace('429')) rec.traced = true;
       this.pending.push(rec);
     }
     const limitedSet = new Set(limited);
@@ -442,15 +450,12 @@ export class Engine {
       if (limitedSet.has(a)) continue;
       const pc = condOf.get(a.pod);
       if (!pc) continue;
-      const rec = simulateRequest(conds, pc, a.route, a.startMs, a.attempt, a.afterAmbiguous, this.rngReq);
+      const rec = simulateRequest(conds, pc, a.route, a.startMs, a.attempt, a.afterAmbiguous, this.rngReq, this.seq++);
       this.stats.requests++;
       rec.traced = this.rngSample.float() < CAL.sampling.traceHead;
       if (a.pod.endMs !== undefined && rec.endMs > a.pod.endMs && a.pod.endMs >= rec.startMs) abortRec(rec, a.pod.endMs);
       if (rec.aborted) this.maybeTraceAbort(rec);
-      else if (!rec.traced && rec.status >= 500 && this.errorTraceBudget > 0) {
-        rec.traced = true;
-        this.errorTraceBudget--;
-      }
+      else if (!rec.traced && rec.status >= 500 && this.takeErrorTrace(rec.errorType ?? String(rec.status))) rec.traced = true;
       this.pending.push(rec);
     }
 
@@ -479,6 +484,10 @@ export class Engine {
       const cpuCores = Math.min(CAL.cpu.podCores, 0.03 + cpuMs / 1000 + mem.gcShare);
       this.lastSample.set(p.name, { cpuCores, rps: (byPod.get(p)?.length ?? 0) / dtSec });
       recordPodMetrics(p, { mem, cpuCores });
+      const worst = mem.majorGcSec.length ? Math.max(...mem.majorGcSec) * 1000 : 0;
+      if (worst >= CAL.sampling.gcPressureLogMs) {
+        this.logs.push({ resource: p.resource, timeMs: t1 - 1000, severity: 'WARN', body: `GC pressure: major collection took ${Math.round(worst)}ms (heap used ${Math.round(p.heap.usedBytes / MIB)}MiB of ${Math.round(p.heap.limitBytes / MIB)}MiB limit)`, attrs: { 'process.runtime.gc.pause_ms': Math.round(worst) } });
+      }
       const ps = snap.pods.get(p);
       for (const r of ROUTES) p.registry.upDown('http.server.active_requests', '{request}', { 'http.route': r === 'products' ? '/api/products' : r === 'availability' ? '/api/products/{id}/availability' : r === 'cart' ? '/api/cart' : '/api/checkout' }, 'Requests in flight').set(ps?.active[r] ?? 0);
       const cap = p.config.poolPerReplica;
@@ -532,6 +541,16 @@ export class Engine {
       });
       for (const l of lg.app) this.logs.push(l);
       for (const l of lg.pg) this.logs.push(l);
+    }
+    if (!rec.traced) {
+      // Postgres logs these server-side events for every request, not only sampled ones (capped per tick).
+      for (const e of buildPgEventLogs(rec)) {
+        const n = this.pgEventLogged.get(e.kind) ?? 0;
+        if (n < CAL.sampling.pgEventLogCapPerTick) {
+          this.pgEventLogged.set(e.kind, n + 1);
+          this.logs.push(e.log);
+        }
+      }
     }
     if (rec.aborted) {
       recordAborted(pod.registry, rec);

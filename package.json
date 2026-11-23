@@ -19,6 +19,7 @@
     "sim:state": "node server/scripts/sim.mjs state",
     "sim:scenario": "node server/scripts/sim.mjs scenario",
     "sim:status": "node server/scripts/sim.mjs status",
+    "sim:smoke": "node server/scripts/sim-smoke.mjs",
     "test": "vitest run"
   },
   "dependencies": {

@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { INITIAL_STATE } from '../../../src/sim/contract.ts';
+import { MemorySink } from '../emit/types.ts';
+import { MAX_BACKFILL_MIN, previousState, Runner } from '../runner.ts';
+import { VirtualClock } from '../util/clock.ts';
+import { histDelta, logsOf, metric, quantile, T0 } from './helpers.ts';
+
+const NOW = T0 + 123_000;
+
+async function start(body: Record<string, unknown>) {
+  const sink = new MemorySink();
+  const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(NOW), sink });
+  const r = await runner.start({ seed: 'backfill', runId: 'r-backfill-1', ...body });
+  runner.stop();
+  return { r, sink, runner };
+}
+
+describe('backfill', () => {
+  it('starts with 20 minutes of healthy history on the previous release, then rolls out the starting state', async () => {
+    const { r, sink, runner } = await start({});
+    expect(r.ok).toBe(true);
+    const first = Math.min(...sink.metricPoints.map((p) => p.timeMs));
+    expect(NOW - first).toBeGreaterThanOrEqual(20 * 60_000 - 10_000);
+    expect(NOW - first).toBeLessThanOrEqual(20 * 60_000 + 10_000);
+
+    // Before "now" every shop-api sample carries the old version; the new one appears with the deploy.
+    const heap = metric(sink, { name: 'v8js.memory.heap.used' });
+    const nowAligned = Math.floor(NOW / 5000) * 5000;
+    const before = heap.filter((p) => p.timeMs <= nowAligned);
+    expect(before.length).toBeGreaterThan(100);
+    expect(new Set(before.map((p) => p.resource.version))).toEqual(new Set(['2026.10.4']));
+    // The deploy is an event in the run's own time, after the backfill.
+    expect(logsOf(sink, 'k8s-events', 'Scaled up replica set').every((l) => l.timeMs >= nowAligned)).toBe(true);
+    expect(runner.engine!.state).toEqual(INITIAL_STATE);
+    expect(runner.engine!.topology.rt.deployment.spec.version).toBe('2026.11.2');
+    expect(logsOf(sink, 'k8s-events', 'OOMKilled')).toHaveLength(0);
+  });
+
+  it('the history is healthy baseline traffic, so Grafana never opens on an empty graph', async () => {
+    const { sink } = await start({});
+    const from = NOW - 18 * 60_000;
+    const to = Math.floor(NOW / 5000) * 5000;
+    const all = histDelta(sink, { name: 'http.server.request.duration' }, from, to);
+    expect(all.count / ((to - from) / 1000)).toBeGreaterThan(350); // about 400 req/s at x1
+    const co = histDelta(sink, { name: 'http.server.request.duration', attrs: { 'http.route': '/api/checkout' } }, from, to);
+    expect(quantile(co, 0.95)).toBeLessThan(0.4);
+    // One series per signal exists from the start of the history.
+    for (const n of ['v8js.memory.heap.used', 'db.client.connection.count', 'postgresql.backends', 'k8s.deployment.available']) {
+      expect(Math.min(...metric(sink, { name: n }).map((p) => p.timeMs)), n).toBeLessThan(NOW - 19 * 60_000);
+    }
+    expect(sink.spanRecords.length).toBeGreaterThan(1000);
+    expect(sink.logRecords.length).toBeGreaterThan(1000);
+  });
+
+  it('samples of every series are in time order, so Prometheus never sees them out of order', async () => {
+    const { sink } = await start({ backfillMinutes: 6 });
+    const last = new Map<string, number>();
+    for (const p of sink.metricPoints) {
+      const k = `${p.resource.instance}|${p.name}|${JSON.stringify(p.attrs)}`;
+      expect(p.timeMs, k).toBeGreaterThan(last.get(k) ?? -Infinity);
+      last.set(k, p.timeMs);
+    }
+  });
+
+  it('is limited to 25 minutes (Prometheus out-of-order window) and can be turned off', async () => {
+    expect(MAX_BACKFILL_MIN).toBe(25);
+    const ok = await start({ backfillMinutes: 25 });
+    expect(ok.r.ok).toBe(true);
+    const tooMuch = await start({ backfillMinutes: 26 });
+    expect(tooMuch.r.ok).toBe(false);
+    const none = await start({ backfillMinutes: 0 });
+    expect(none.r.ok).toBe(true);
+    expect(none.sink.metricPoints.length).toBe(0); // nothing is emitted until the first real tick
+    expect(none.runner.engine!.state).toEqual(INITIAL_STATE);
+  });
+
+  it('the previous state differs from the starting state only in the release', () => {
+    const prev = previousState(INITIAL_STATE);
+    expect({ ...prev, release: INITIAL_STATE.release, memoryLeak: INITIAL_STATE.memoryLeak }).toEqual(INITIAL_STATE);
+    expect(prev.release).toBe('legacy');
+    expect(prev.memoryLeak).toBe(false);
+  });
+});

@@ -8,16 +8,16 @@ Step 2 does **not** include `applyAction` or the action list (step 3), the lab U
 
 ## Definition of done
 
-- [ ] `npm run sim:up` starts the generator next to the step 1 stack; Grafana shows WinterGear traffic within 30 seconds.
-- [ ] On start, a new run backfills ~20 minutes of healthy history, so Grafana never opens on an empty graph.
-- [ ] `PUT /state` with any of the 85 states in `grafana_incident_tree_v2.json` is accepted, and the telemetry changes accordingly (with realistic transitions, not instantly).
-- [ ] `npm run sim:state n-CB` (dev helper) loads a design node's state and applies it.
-- [ ] Every metric in the catalogue below exists in Prometheus with the right labels; request logs in Loki carry trace IDs; checkout traces in Tempo have the expected span trees; histogram exemplars link to real traces.
-- [ ] Each of the 17 distinct evidence descriptions in the design has a passing automated test (see *Evidence tests*).
-- [ ] The no-giveaway test passes: no internal release ID, node ID, fault flag or words like "leak", "defect", "inject", "synthetic" in any attribute value, metric name or log body.
-- [ ] Same seed + same state timeline → identical telemetry (apart from wall-clock offset).
-- [ ] `npm run sim:smoke` passes against the running stack; `npm run build` and `npm test` pass.
-- [ ] `docs/telemetry-conventions.md` contains the full metric, log and trace catalogue, and both of us agree on it.
+- [x] `npm run sim:up` starts the generator next to the step 1 stack; Grafana shows WinterGear traffic within 30 seconds.
+- [x] On start, a new run backfills ~20 minutes of healthy history, so Grafana never opens on an empty graph.
+- [x] `PUT /state` with any of the 85 states in `grafana_incident_tree_v2.json` is accepted, and the telemetry changes accordingly (with realistic transitions, not instantly).
+- [x] `npm run sim:state n-CB` (dev helper) loads a design node's state and applies it.
+- [x] Every metric in the catalogue below exists in Prometheus with the right labels; request logs in Loki carry trace IDs; checkout traces in Tempo have the expected span trees; histogram exemplars link to real traces.
+- [x] Each of the 17 distinct evidence descriptions in the design has a passing automated test (see *Evidence tests*).
+- [x] The no-giveaway test passes: no internal release ID, node ID, fault flag or words like "leak", "defect", "inject", "synthetic" in any attribute value, metric name or log body.
+- [x] Same seed + same state timeline → identical telemetry (apart from wall-clock offset).
+- [x] `npm run sim:smoke` passes against the running stack; `npm run build` and `npm test` pass.
+- [ ] `docs/telemetry-conventions.md` contains the full metric, log and trace catalogue, and both of us agree on it. *(written; waiting for the other person to read and agree)*
 
 ## Where it fits
 
@@ -296,33 +296,44 @@ Head-sampled (~1% of simulated requests, plus every error up to a cap) so the vo
 ## Repository layout
 
 ```
-src/sim/contract.ts             SystemState, Scenario, validators, INITIAL_STATE (shared, both of us)
+src/sim/contract.ts             SystemState, Scenario, validators, presets, INITIAL_STATE (shared, both of us)
 server/sim/
-  main.ts                       entry: config, clock, tick loop, control API
+  main.ts                       entry: config, runner, control API
+  api.ts                        control API (node:http)
+  runner.ts                     current run, real-time loop, backfill
+  engine.ts                     tick loop: lifecycle, arrivals, resources, simulateRequest, flush, gauges
   tsconfig.json                 Node types, erasableSyntaxOnly; included in npm run build
   calibration.ts                every tunable number
   releases.ts                   internal release → display version (from the conventions doc)
   model/
-    runtime.ts                  RuntimeState and its reset
-    topology.ts                 pods, deployments, lifecycle, transitions
-    traffic.ts                  arrivals, retries, admission
-    resources.ts                pools, connections, CPU, locks, provider, queueing curve
-    request.ts                  simulateRequest(): duration, status, phases
-    cache.ts, payment.ts, db.ts mechanism details
+    runtime.ts                  RuntimeState, Pod, Infra
+    topology.ts                 pods, deployments, lifecycle, rolling deploys, planned transitions
+    memory.ts                   heap, GC, OOM
+    traffic.ts                  arrival rates
+    stations.ts                 queueing building block (Sakasegawa wait, queue state, Little's law)
+    resources.ts                pools, PgBouncer, Postgres connections and CPU, locks, provider (per-tick solve)
+    request.ts                  simulateRequest(): phases, status, connection and lock intervals
+    cache.ts                    synchronised expiry, stampede, cold start
   emit/
-    otlp.ts                     OTLP/HTTP JSON encoders (gauge, sum, histogram + exemplars, spans, logs)
+    types.ts                    neutral telemetry records and the Sink interface (MemorySink for tests)
+    registry.ts                 cumulative instruments with counter resets
+    otlp.ts                     OTLP/HTTP JSON encoders
     exporter.ts                 batching, retry once, drop with a counter when the collector is down
-    metrics.ts, traces.ts, logs.ts  build signals from tick results
+    podMetrics.ts, requestMetrics.ts, sidecars.ts   metrics built from tick results
+    traces.ts, logs.ts          spans and logs built from sampled requests
   util/rng.ts, util/clock.ts, util/ids.ts
   test/
-    otlp.test.ts                encoder shape, cumulative histograms, counter resets
-    model.test.ts               queueing, Little's law, transitions
-    evidence.test.ts            one test per design evidence description
+    contract.test.ts            all 85 design states validate
+    otlp.test.ts                encoder shape, cumulative histograms, counter resets, exporter
+    topology.test.ts, model.test.ts, mechanisms.test.ts   transitions, queueing, Little's law, each mechanism
+    evidence.test.ts            one test per design evidence description (17), plus two cross-checks
     giveaway.test.ts            forbidden strings never emitted
     determinism.test.ts         same seed → same output
-    contract.test.ts            all 85 design states validate
+    backfill.test.ts, api.test.ts
+    thresholds.ts, helpers.ts
 server/scripts/sim.mjs          CLI behind sim:* scripts
 server/scripts/sim-smoke.mjs
+server/scripts/build-simulator-dashboard.mjs   generates the dashboard below
 server/observability/grafana/dashboards/internal/simulator.json   dev dashboard: every catalogue metric
 ```
 
@@ -372,12 +383,26 @@ Same habits as step 1: `git pull --rebase` before every push, `npm run build` an
 
 The contract (item 1) and the catalogue section of the conventions doc are shared: tell the other person before changing them. Once item 1 is in, the other person can build the lab UI against `GET`/`PUT /state` and start on player dashboards from the catalogue, without waiting for items 2–6.
 
-## Open decisions (settle before item 3)
+## Decisions (settled before item 3)
 
-1. **Release display names.** Still `TODO` in the conventions doc, and needed by item 3. Proposal: `legacy` → `2026.10.4`, `legacy-patched` → `2026.10.5`, `new-leaky` → `2026.11.2`, `new-safe` → `2026.11.3`.
-2. **One API service or several.** Recommendation: a single `shop-api` (it's the unit the design rolls back, patches and scales). Splitting into catalog and checkout services adds realism but more topology to keep consistent.
-3. **Traffic scale in the fiction.** Proposal: about 400 req/s at ×1 (≈ 20 checkouts/s), about 2,000 req/s at ×5, request weight *k* = 1. Raise *k* later if we want bigger numbers on screen.
-4. **Baseline length and starting release for backfill.** Proposal: 20 minutes on `legacy`, then the deploy of `new-leaky` when the run starts.
+1. **Release display names:** `legacy` → `2026.10.4`, `legacy-patched` → `2026.10.5`, `new-leaky` → `2026.11.2`, `new-safe` → `2026.11.3` (in `docs/telemetry-conventions.md` and `server/sim/releases.ts`).
+2. **One API service:** a single `shop-api`.
+3. **Traffic scale:** about 400 req/s at ×1 (about 20 checkouts/s), about 2,000 req/s at ×5, request weight *k* = 1.
+4. **Backfill:** 20 minutes of baseline on `legacy`, then the run's starting state rolls out as a deploy.
+
+## Where the build differs from the plan above
+
+Found while building and verifying; the sections above were corrected where they were wrong, and this list records the rest.
+
+- **Telemetry names.** Checked against the Collector contrib receivers: `postgresql.backends` / `connection.max` keep the receiver's units; the receiver's `postgresql.rows` means live and dead rows, so rows read by scans is `postgresql.rows.scanned`; attributes are `db.namespace` / `db.collection.name` (not `postgresql.table.name`); `postgresql.operations`, `commits` and `rollbacks` were added; there is no pgbouncer receiver. The breaker gauge's unit is `{state}` (unit `1` would have made Prometheus call it `…_ratio`). `shop.payment.reconciliation.pending` and `k8s.deployment.*` are emitted from a `shop-api-deployment` instance, not from each pod. Full list: the catalogue in `docs/telemetry-conventions.md`.
+- **`lab.source` is not emitted.** The conventions asked for `lab.source=synthetic`, which contradicts the no-giveaway rule. The attribute stays defined for smoke tests only. `lab.run_id` is `r-YYYYMMDD-HHMMSS`.
+- **Catalogue reads from memory.** 85% of catalogue listings are served from the pod's own memory (`traffic.catalogMemoryHit`), so browsing stays responsive while the connection pool is saturated, as the design says for Incident 2 (`n-A`: "product browsing stays mostly responsive").
+- **PgBouncer waiting shows up in `pool.acquire`.** The wait for a pooler server connection is time spent obtaining a connection, so statement spans stay short (the evidence for the PgBouncer branches says availability spans stay short).
+- **Postgres server-side logs do not depend on tracing.** Refused connections, cancelled statements and long lock waits are logged for every request (rate-limited); plan and per-statement logs only for sampled requests. Error traces have a per-error-type budget so rare errors are not crowded out by pool timeouts.
+- **Rate-limited requests (429) are turned away before the handler runs**, so they retain nothing and do not load the pool.
+- **Extra files:** `runner.ts`, `api.ts`, `engine.ts`, `model/stations.ts`, `emit/types.ts`, `emit/registry.ts`, `emit/sidecars.ts`, `server/scripts/build-simulator-dashboard.mjs` (see *Repository layout*). Vitest is pinned to 3.2.x because Vitest 5 needs Vite 6.4+ and the lab stays on Vite 5; TypeScript is 5.9 (`erasableSyntaxOnly` needs 5.8+).
+- **Calibration targets as measured** (`npm test`): healthy baseline checkout p95 about 0.30 s and 5xx rate about 0.01%; first OOMKilled 5.1 minutes after the deploy at 512 MiB and about 29 minutes at 2 GiB; Incident 3 provider tail 4–6 s; checkout about 100 req/s at ×5. Per-tick CPU of the generator at ×5 is about 3% of one core (virtual time runs about 30 times faster than real time).
+- **Not modelled:** DNS, TLS, node-level resources, autoscaling, and any state the design does not name. `GET /state`'s `runtime` section is a debugging aid, not a contract.
 
 ## Risks
 

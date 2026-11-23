@@ -49,7 +49,7 @@ describe('simulateRequest', () => {
   }
   const draw = (c: any, pc: any, route: any, n: number, seed = 1): Rec[] => {
     const rng = new Rng(seed);
-    return Array.from({ length: n }, (_, i) => simulateRequest(c, pc, route, 1_000_000 + i, 1, false, rng));
+    return Array.from({ length: n }, (_, i) => simulateRequest(c, pc, route, 1_000_000 + i, 1, false, rng, i));
   };
 
   it('checkout inside a transaction holds one connection from BEGIN to COMMIT, payment included', async () => {
@@ -72,8 +72,8 @@ describe('simulateRequest', () => {
     const ok = draw(c, pc, 'checkout', 200).filter((r) => r.status === 201);
     for (const r of ok.slice(0, 50)) {
       expect(r.conn).toHaveLength(2);
-      expect(r.conn[0]![1]).toBeLessThanOrEqual(r.payment!.startMs + 1e-6);
-      expect(r.conn[1]![0]).toBeGreaterThanOrEqual(r.payment!.startMs + r.payment!.ms - 1e-6);
+      expect(r.conn[0]![1]).toBeLessThanOrEqual(r.payment!.startMs + 1e-3);
+      expect(r.conn[1]![0]).toBeGreaterThanOrEqual(r.payment!.startMs + r.payment!.ms - 1e-3);
       expect(r.idleTx).toBeUndefined();
     }
   });

@@ -19,6 +19,10 @@ describe('SystemState contract', () => {
     expect(INITIAL_STATE).toEqual(states['n-root']);
   });
 
+  it('the plain-value states used by sim:smoke match the design (n-root and n-A)', () => {
+    expect(states['n-A']).toEqual({ ...INITIAL_STATE, release: 'new-safe', memoryLeak: false });
+  });
+
   it('covers exactly the fields of the design stateModel', () => {
     expect([...STATE_FIELDS].sort()).toEqual([...design.designMeta.stateModel.fields].sort());
   });

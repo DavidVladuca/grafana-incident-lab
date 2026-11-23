@@ -234,8 +234,14 @@ export const CAL = {
     traceHead: 0.01,
     /** Extra error and 429 traces kept per tick, whole service. */
     errorTraceCapPerTick: 40,
+    /** ...and at most this many per error type, so rare errors are not crowded out by common ones. */
+    errorTraceCapPerType: 8,
+    /** Postgres server-side event logs (refused connections, cancelled statements, long lock waits) per kind and tick. */
+    pgEventLogCapPerTick: 12,
+    /** A major GC pause longer than this is logged as GC pressure. */
+    gcPressureLogMs: 250,
     /** Postgres statements slower than this are logged (log_min_duration_statement), only for traced requests. */
-    slowStatementMs: 250,
+    slowStatementMs: 20,
     /** Lock waits longer than this log a "still waiting" line (deadlock_timeout). */
     lockWaitLogMs: 1000,
   },

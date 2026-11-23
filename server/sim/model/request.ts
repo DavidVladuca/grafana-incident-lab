@@ -74,12 +74,8 @@ export const ROUTE_PATH: Record<RouteId, { method: string; route: string }> = {
   checkout: { method: 'POST', route: '/api/checkout' },
 };
 
-let seqCounter = 0;
-export const resetSeq = () => {
-  seqCounter = 0;
-};
-
-export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, startMs: number, attempt: number, afterAmbiguous: boolean, rng: Rng): Rec {
+/** `seq` is a per-run sequence number (so that identical runs give identical output, whatever else runs in the process). */
+export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, startMs: number, attempt: number, afterAmbiguous: boolean, rng: Rng, seq: number): Rec {
   const cfg = pc.cfg;
   const sigma = CAL.db.sigma;
   const rtt = CAL.db.rttMs;
@@ -104,32 +100,20 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     errorType = type;
   };
 
-  /** Time the next statement spends waiting for a PgBouncer server connection (set at each pool acquire). */
-  let pbDebt: { ms: number; timeout: boolean } | null = null;
-  const takePb = (): { ms: number; timeout: boolean } => {
-    const d = pbDebt ?? { ms: 0, timeout: false };
-    pbDebt = null;
-    return d;
-  };
-
   const dbWait = () => c.db.detMs * (0.85 + 0.3 * rng.float()) + (c.db.stochMs > 0 ? rng.exp(c.db.stochMs) : 0);
 
   /** Run one statement of mean base cost `base` ms. Cancelled at the statement timeout. */
   const stmt = (name: string, op: string, table: string, base: number, extra: Partial<Phase> = {}, parent = -1, extraMs = 0): Phase => {
-    const pb = takePb();
-    let d = base * rng.lognormal(1, sigma) + dbWait() + rtt + extraMs + pb.ms;
+    let d = base * rng.lognormal(1, sigma) + dbWait() + rtt + extraMs;
     let err: string | undefined;
-    if (pb.timeout) {
-      d = c.pb.maxWaitMs;
-      err = 'pooler_timeout';
-    } else if (d > timeoutMs) {
+    if (d > timeoutMs) {
       d = timeoutMs;
       err = 'statement_timeout';
     }
-    const p: Phase = { k: 'sql', name, op, table, s: t, d, parent, err, pb: pb.timeout ? d : pb.ms, ...extra };
+    const p: Phase = { k: 'sql', name, op, table, s: t, d, parent, err, ...extra };
     phases.push(p);
     t += d;
-    if (err) fail(err === 'pooler_timeout' ? 503 : 500, err);
+    if (err) fail(500, err);
     return p;
   };
 
@@ -153,11 +137,14 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
   const availFromCache = route === 'checkout' && cacheResult === 'hit';
 
   // ----- pooled connection
+  /** When the request got its slot in the app pool (it holds it from then on). */
+  let slotFrom = startMs;
   const acquire = (): boolean => {
     const pool = pc.pool;
     const s0 = t;
     let d: number;
     let err: string | undefined;
+    let appWait = 0;
     const nowAbs = startMs + t;
     if (c.pg.downWindow && nowAbs >= c.pg.downWindow[0] && nowAbs < c.pg.downWindow[1]) {
       d = rng.range(CAL.pool.rejectMs[0], CAL.pool.rejectMs[1]);
@@ -171,18 +158,28 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     } else {
       const w = pool.detMs * (0.85 + 0.3 * rng.float()) + (pool.stochMs > 0 ? rng.exp(pool.stochMs) : 0);
       d = Math.min(w, pool.maxWaitMs * 0.97);
+      appWait = d;
+      if (c.pb.enabled) {
+        // With PgBouncer the pooled connection is only usable once the pooler has a server connection for it: the wait
+        // happens while this request already holds its slot in the app pool, and shows up as time in pool.acquire.
+        const w2 = c.pb.detMs * (0.85 + 0.3 * rng.float()) + (c.pb.stochMs > 0 ? rng.exp(c.pb.stochMs) : 0);
+        if (rng.chance(c.pb.abandon)) {
+          d += c.pb.maxWaitMs;
+          err = 'pooler_timeout';
+        } else {
+          d += Math.min(w2, c.pb.maxWaitMs * 0.97);
+        }
+      }
     }
     phases.push({ k: 'acquire', name: 'pool.acquire', s: s0, d, parent: -1, err });
     t += d;
     const abs = startMs + s0;
-    if (!poolWait) poolWait = [abs, abs + d];
+    if (!poolWait) poolWait = [abs, abs + (appWait || d)];
+    slotFrom = abs + appWait;
     if (err) {
-      fail(err === 'pool_timeout' || err === 'db_unavailable' ? 503 : 500, err);
+      if (err === 'pooler_timeout') conn.push([slotFrom, abs + d]);
+      fail(err === 'pool_timeout' || err === 'db_unavailable' || err === 'pooler_timeout' ? 503 : 500, err);
       return false;
-    }
-    if (c.pb.enabled) {
-      const w = c.pb.detMs * (0.85 + 0.3 * rng.float()) + (c.pb.stochMs > 0 ? rng.exp(c.pb.stochMs) : 0);
-      pbDebt = rng.chance(c.pb.abandon) ? { ms: 0, timeout: true } : { ms: Math.min(w, c.pb.maxWaitMs * 0.97), timeout: false };
     }
     return true;
   };
@@ -193,10 +190,8 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     phases.push({ k: 'avail', name: 'db.availability_check', s: s0, d: 0, parent: -1 });
     if (rel === 'legacy') {
       const n = rng.int(CAL.traffic.cartItems[0], CAL.traffic.cartItems[1]);
-      const pb = takePb();
-      let total = pb.ms;
-      let err: string | undefined = pb.timeout ? 'pooler_timeout' : undefined;
-      if (pb.timeout) total = c.pb.maxWaitMs;
+      let total = 0;
+      let err: string | undefined;
       for (let i = 0; i < n && !err; i++) {
         const d = c.db.stmt.inventory * rng.lognormal(1, sigma) + dbWait() + rtt;
         total += d;
@@ -205,9 +200,9 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
           total = timeoutMs;
         }
       }
-      phases.push({ k: 'sql', name: 'SELECT inventory', op: 'SELECT', table: 'inventory', n, s: t, d: total, parent: idx, scan: 'index', rows: n, err, pb: pb.timeout ? total : pb.ms });
+      phases.push({ k: 'sql', name: 'SELECT inventory', op: 'SELECT', table: 'inventory', n, s: t, d: total, parent: idx, scan: 'index', rows: n, err });
       t += total;
-      if (err) fail(err === 'pooler_timeout' ? 503 : 500, err);
+      if (err) fail(500, err);
     } else if (rel === 'legacy-patched') {
       stmt('SELECT inventory', 'SELECT', 'inventory', c.db.stmt.inventoryBatch, { scan: 'index', rows: CAL.db.rows.inventoryBatchSelect }, idx);
     } else if (c.db.indexPresent) {
@@ -219,8 +214,8 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     if (failed) phases[idx]!.err = errorType;
   };
 
-  const holdConn = (from: number) => {
-    conn.push([startMs + from, 0]);
+  const holdConn = () => {
+    conn.push([slotFrom, 0]);
   };
   const releaseConn = () => {
     const last = conn[conn.length - 1];
@@ -229,19 +224,19 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
 
   if (route === 'products') {
     if (needDb && acquire()) {
-      holdConn(t);
+      holdConn();
       stmt('SELECT products', 'SELECT', 'products', c.db.stmt.products, { scan: 'index', rows: CAL.db.rows.productsSelect });
       releaseConn();
     }
   } else if (route === 'availability') {
     if (needDb && acquire()) {
-      holdConn(t);
+      holdConn();
       availability();
       releaseConn();
     }
   } else if (route === 'cart') {
     if (acquire()) {
-      holdConn(t);
+      holdConn();
       stmt('INSERT cart_items', 'INSERT', 'cart_items', c.db.stmt.cartInsert);
       releaseConn();
     }
@@ -249,7 +244,7 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     // ----- checkout
     const inside = cfg.paymentFlow === 'inside-transaction';
     if (acquire()) {
-      holdConn(t);
+      holdConn();
       if (!availFromCache) availability();
       if (!failed) {
         stmt('BEGIN', 'BEGIN', 'inventory', c.db.stmt.begin);
@@ -299,7 +294,7 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
           } else if (!failed) {
             // Second, short transaction confirms the order on a fresh connection.
             if (acquire()) {
-              holdConn(t);
+              holdConn();
               stmt('BEGIN', 'BEGIN', 'orders', c.db.stmt.begin);
               if (!failed) stmt('UPDATE orders', 'UPDATE', 'orders', c.db.stmt.updateOrder);
               if (!failed) stmt('COMMIT', 'COMMIT', 'orders', c.db.stmt.commit);
@@ -361,7 +356,7 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
   releaseConn();
   const total = t + 0.2;
   const rec: Rec = {
-    seq: seqCounter++,
+    seq,
     route,
     pod: pc.pod,
     attempt,
@@ -433,11 +428,11 @@ export function failRecDbLost(rec: Rec, atMs: number): void {
 }
 
 /** A request turned away by the checkout rate limit. */
-export function rateLimitedRec(pc: PodCond, route: RouteId, startMs: number, attempt: number, afterAmbiguous: boolean, rng: Rng): Rec {
+export function rateLimitedRec(pc: PodCond, route: RouteId, startMs: number, attempt: number, afterAmbiguous: boolean, rng: Rng, seq: number): Rec {
   const loop = pc.loop.detMs * (0.85 + 0.3 * rng.float()) + (pc.loop.stochMs > 0 ? rng.exp(pc.loop.stochMs) : 0);
   const d = loop + CAL.admission.rejectMs * rng.lognormal(1, 0.3);
   return {
-    seq: seqCounter++,
+    seq,
     route,
     pod: pc.pod,
     attempt,

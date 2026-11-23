@@ -22,6 +22,8 @@ export interface AppLogContext {
   indexName: string;
 }
 
+const INDEX_OF: Record<string, string> = { reservations: 'reservations_sku_status_idx', inventory: 'inventory_sku_idx', products: 'products_pkey' };
+
 function pgTime(ms: number): string {
   return new Date(ms).toISOString().replace('T', ' ').replace('Z', ' UTC');
 }
@@ -95,7 +97,7 @@ export function buildRequestLogs(rec: Rec, ctx: AppLogContext): { app: LogRecord
         } else if (p.d >= CAL.sampling.slowStatementMs) {
           const plan = p.scan === 'seq'
             ? `Seq Scan on ${p.table}  (cost=0.00..${(41_233 + (rec.seq % 700)).toFixed(2)} rows=${p.rows ?? 380000} width=24) (actual time=0.031..${(p.d * 0.9).toFixed(3)} rows=${rng.int(2, 9)} loops=1)\n  Filter: ((sku = $1) AND (status = $2))\n  Rows Removed by Filter: ${p.rows ?? 380000}`
-            : `Index Scan using ${ctx.indexName} on ${p.table}  (cost=0.43..8.45 rows=1 width=24) (actual time=0.021..${p.d.toFixed(3)} rows=${p.rows ?? 1} loops=1)`;
+            : `Index Scan using ${INDEX_OF[p.table] ?? ctx.indexName} on ${p.table}  (cost=0.43..8.45 rows=1 width=24) (actual time=0.021..${p.d.toFixed(3)} rows=${p.rows ?? 1} loops=1)`;
           pg.push({ resource: POSTGRES_SOURCE, timeMs: endMs, severity: 'WARN', body: `LOG:  duration: ${p.d.toFixed(3)} ms  plan:\nQuery Text: ${full}\n${plan}`, attrs: { 'db.collection.name': p.table, 'postgresql.sqlstate': '00000' }, traceId: trace.traceId, spanId: at(i) });
         }
       }
@@ -106,4 +108,37 @@ export function buildRequestLogs(rec: Rec, ctx: AppLogContext): { app: LogRecord
   }
   void pgTime;
   return { app, pg };
+}
+
+/**
+ * Postgres server-side events that are logged whether or not the request was traced: refused connections,
+ * cancelled statements and long lock waits. Returned with a kind so the caller can rate-limit each.
+ */
+export function buildPgEventLogs(rec: Rec): { kind: string; log: LogRecord }[] {
+  const out: { kind: string; log: LogRecord }[] = [];
+  rec.phases.forEach((p) => {
+    const endMs = rec.startMs + p.s + p.d;
+    if (p.k === 'acquire' && p.err === 'too_many_clients') {
+      out.push({ kind: 'too_many_clients', log: { resource: POSTGRES_SOURCE, timeMs: endMs, severity: 'FATAL', body: 'FATAL:  sorry, too many clients already', attrs: { 'postgresql.sqlstate': '53300' } } });
+    } else if (p.k === 'sql') {
+      const full = queryText(p.name);
+      if (p.err === 'statement_timeout') {
+        out.push({ kind: 'statement_timeout', log: { resource: POSTGRES_SOURCE, timeMs: endMs, severity: 'ERROR', body: `ERROR:  canceling statement due to statement timeout\nSTATEMENT:  ${full}`, attrs: { 'postgresql.sqlstate': '57014' } } });
+      }
+      if (p.lockMs && p.lockMs >= CAL.sampling.lockWaitLogMs) {
+        const pid = 1000 + (rec.seq % 90000);
+        out.push({
+          kind: 'lock_wait',
+          log: {
+            resource: POSTGRES_SOURCE,
+            timeMs: rec.startMs + p.s + CAL.sampling.lockWaitLogMs,
+            severity: 'WARN',
+            body: `LOG:  process ${pid} still waiting for ShareLock on transaction ${41_000_000 + (rec.seq % 900000)} after ${(CAL.sampling.lockWaitLogMs + 0.114).toFixed(3)} ms\nDETAIL:  Process holding the lock: ${pid + 17}. Wait queue: ${pid}.\nCONTEXT:  while updating tuple in relation "inventory"\nSTATEMENT:  ${full}`,
+            attrs: { 'postgresql.sqlstate': '00000' },
+          },
+        });
+      }
+    }
+  });
+  return out;
 }
