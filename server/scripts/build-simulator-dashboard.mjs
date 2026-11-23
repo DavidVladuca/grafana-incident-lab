@@ -29,6 +29,11 @@ function layout(list, perRow = 3, h = 8) {
   y += Math.ceil(list.length / perRow) * h;
 }
 
+/** Scope every metric selector in an expression to the selected run ($run), so old runs do not clutter the panels. */
+const METRIC = /(?<=^|[\s(/])((?:http_server|http_client|db_client|shop_|v8js_|nodejs_|container_|k8s_|postgresql_|system_cpu|redis_|pgbouncer_)[a-z0-9_]*)(\{[^}]*\})?/g;
+const scope = (expr) =>
+  expr.replace(METRIC, (_, name, sel) => (sel ? `${name}{lab_run_id="$run",${sel.slice(1)}` : `${name}{lab_run_id="$run"}`));
+
 const ts = (title, targets, { unit, min, max, desc, stack } = {}) => ({
   type: 'timeseries',
   title,
@@ -36,7 +41,7 @@ const ts = (title, targets, { unit, min, max, desc, stack } = {}) => ({
   datasource: prom,
   fieldConfig: { defaults: { unit, min, max, custom: { lineWidth: 1, fillOpacity: stack ? 20 : 0, stacking: { mode: stack ? 'normal' : 'none' } } }, overrides: [] },
   options: { legend: { displayMode: 'list', placement: 'bottom' }, tooltip: { mode: 'multi' } },
-  targets: targets.map(([expr, legendFormat], i) => ({ refId: String.fromCharCode(65 + i), expr, legendFormat, datasource: prom })),
+  targets: targets.map(([expr, legendFormat], i) => ({ refId: String.fromCharCode(65 + i), expr: scope(expr), legendFormat, datasource: prom })),
 });
 
 const logs = (title, expr, ds = loki) => ({
@@ -44,7 +49,7 @@ const logs = (title, expr, ds = loki) => ({
   title,
   datasource: ds,
   options: { showTime: true, wrapLogMessage: true, sortOrder: 'Descending', enableLogDetails: true },
-  targets: [{ refId: 'A', expr, datasource: ds }],
+  targets: [{ refId: 'A', expr: expr.replace('}', '} | lab_run_id="$run"'), datasource: ds }],
 });
 
 const stat = (title, expr, { unit, legend } = {}) => ({
@@ -53,7 +58,7 @@ const stat = (title, expr, { unit, legend } = {}) => ({
   datasource: prom,
   fieldConfig: { defaults: { unit }, overrides: [] },
   options: { colorMode: 'none', graphMode: 'area', textMode: 'value_and_name' },
-  targets: [{ refId: 'A', expr, legendFormat: legend ?? '{{instance}}', datasource: prom }],
+  targets: [{ refId: 'A', expr: scope(expr), legendFormat: legend ?? '{{instance}}', datasource: prom }],
 });
 
 const J = 'job="wintergear/shop-api"';
@@ -132,7 +137,7 @@ panels.push({
   title: 'Recent checkout traces',
   datasource: tempo,
   gridPos: { x: 0, y, w: 24, h: 9 },
-  targets: [{ refId: 'A', datasource: tempo, queryType: 'traceql', query: '{ resource.service.name = "shop-api" && name = "POST /api/checkout" }', limit: 20, tableType: 'traces' }],
+  targets: [{ refId: 'A', datasource: tempo, queryType: 'traceql', query: '{ resource.service.name = "shop-api" && resource.lab.run_id = "$run" && name = "POST /api/checkout" }', limit: 20, tableType: 'traces' }],
 });
 y += 9;
 
@@ -164,6 +169,22 @@ const dashboard = {
   editable: false,
   time: { from: 'now-30m', to: 'now' },
   refresh: '10s',
+  templating: {
+    list: [
+      {
+        name: 'run',
+        label: 'Run',
+        type: 'query',
+        datasource: prom,
+        query: { query: 'label_values(k8s_deployment_desired, lab_run_id)', refId: 'run' },
+        definition: 'label_values(k8s_deployment_desired, lab_run_id)',
+        refresh: 2,
+        sort: 2,
+        includeAll: false,
+        multi: false,
+      },
+    ],
+  },
   panels,
 };
 writeFileSync(out, JSON.stringify(dashboard, null, 2) + '\n');

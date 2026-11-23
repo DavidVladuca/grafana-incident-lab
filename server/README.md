@@ -68,7 +68,7 @@ npm run sim:smoke              # end-to-end check against the running stack
 npm run sim:down
 ```
 
-`sim:up` starts a default run on its own: 20 minutes of healthy history on the previous release, then the starting state (n-root, incident 1) rolls out as a real deploy. Grafana shows traffic within seconds. The author-only dashboard **Internal → Simulator** has a panel for every catalogue metric.
+`sim:up` starts a default run on its own: 20 minutes of healthy history on the previous release, then the starting state (n-root, incident 1) rolls out as a real deploy. Grafana shows traffic within seconds. The author-only dashboard **Internal → Simulator** has a panel for every catalogue metric; its **Run** selector picks which run to look at (pick the newest `r-…` run; `smoke-…` runs come from `sim:smoke`).
 
 ### Control API (127.0.0.1:4400)
 

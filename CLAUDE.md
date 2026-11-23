@@ -6,8 +6,9 @@ An incident-response training game. The player is an on-call engineer for a fake
 - `npm run dev` — Vite dev server on port 5173
 - `npm run build` — `tsc -b && vite build`
 - `npx tsc --noEmit` — typecheck (also runs automatically after edits via a hook in `.claude/settings.json`)
+- `npm test` — Vitest (mostly `server/sim`); `npm run obs:*` — observability stack; `npm run sim:*` — telemetry generator (`sim:smoke` is the end-to-end check); see `server/README.md`
 
-Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), Vite, lucide-react icons. No test framework yet.
+Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), Vite, lucide-react icons. Tests: Vitest 3 (Vite 5 stays; Vitest 5 would need Vite 6.4+). `server/sim` is TypeScript run directly by Node 24 (erasable syntax only), typechecked by `npm run build`.
 
 ## Layout
 - `src/App.tsx` — top-level state: active incident, chosen remediation per incident
