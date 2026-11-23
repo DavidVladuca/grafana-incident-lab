@@ -111,13 +111,11 @@ describe('memory defect', () => {
     const peak = Math.max(...heap.map((p) => p.value!));
     expect(peak).toBeGreaterThan(first * 2.2);
 
-    const gc = metric(h.sink, { name: 'v8js.gc.duration', instance: pod.name, attrs: { 'v8js.gc.type': 'major' } });
-    const sumPerSecond = (pts: typeof gc) => {
-      const a = pts[1]!;
-      const b = pts[pts.length - 1]!;
-      return (b.hist!.sum - a.hist!.sum) / Math.max(1, (b.timeMs - a.timeMs) / 1000);
-    };
-    expect(sumPerSecond(gc.slice(-14))).toBeGreaterThan(sumPerSecond(gc.slice(0, 14)));
+    // GC time per second in the first container's life: low at the start, much higher just before it dies.
+    const gc = metric(h.sink, { name: 'v8js.gc.duration', instance: pod.name, attrs: { 'v8js.gc.type': 'major' } }).filter((p) => p.startMs === heap[0]!.startMs);
+    const rate = (pts: typeof gc) => (pts[pts.length - 1]!.hist!.sum - pts[0]!.hist!.sum) / ((pts[pts.length - 1]!.timeMs - pts[0]!.timeMs) / 1000);
+    expect(gc.length).toBeGreaterThan(30);
+    expect(rate(gc.slice(-12))).toBeGreaterThan(3 * rate(gc.slice(0, 12)));
 
     const restarts = metric(h.sink, { name: 'k8s.container.restarts', instance: pod.name });
     expect(Math.max(...restarts.map((p) => p.value!))).toBeGreaterThanOrEqual(1);

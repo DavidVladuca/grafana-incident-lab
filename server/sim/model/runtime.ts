@@ -71,6 +71,10 @@ export interface Pod {
   gc: { share: number; lastMajorPauseMs: number };
   /** Counters since container start. */
   served: number;
+  /** Standing queues (requests waiting) at the pod's pool and CPU. */
+  queues: { pool: number; loop: number };
+  /** Payment circuit breaker of this process: 0 closed, 1 half-open, 2 open. */
+  breaker: { state: 0 | 1 | 2; openedAtMs: number; calls: number; failures: number };
 }
 
 export interface RuntimeState {
@@ -86,7 +90,22 @@ export interface RuntimeState {
   restartSchedule: { everyMin: number; nextMs: number } | null;
   /** Number of config rollouts so far (shown as a revision in events). */
   configRevision: number;
+  /** Infrastructure as it is right now (differs from SystemState while a transition plays out). */
+  infra: Infra;
+  db: { cpuQueue: number; waitMs: number; lockWaitMs: number; cpuRho: number };
+  /** Payments that need manual reconciliation (double charges, charges without an order). */
+  reconciliationPending: number;
 }
+
+export interface Infra {
+  indexPresent: boolean;
+  postgresMaxConnections: number;
+  dbSize: SystemState['dbSize'];
+  pgBouncer: boolean;
+  cache: SystemState['cache'];
+}
+
+export const infraOf = (s: SystemState): Infra => ({ indexPresent: s.indexPresent, postgresMaxConnections: s.postgresMaxConnections, dbSize: s.dbSize, pgBouncer: s.pgBouncer, cache: s.cache });
 
 /** A planned change when a new state is applied, as returned by PUT /state. */
 export interface Transition {

@@ -214,7 +214,7 @@ This replaces the "full metric catalogue is written in step 2" placeholder in `d
 | shop-api | `shop.db.queries_per_request` | histogram, `{query}` | `http.route` | N+1 |
 | shop-api | `http.client.request.duration` | histogram, `s` | `server.address`, `http.response.status_code`, `error.type` | provider latency, 5xx |
 | shop-api | `shop.payment.attempts` | counter, `{attempt}` | `outcome` (authorized/declined/failed/timeout/unknown), `server.address` | payment correctness |
-| shop-api | `shop.payment.circuit_breaker.state` | gauge, `1` | `server.address` (0 closed, 1 half-open, 2 open) | breaker |
+| shop-api | `shop.payment.circuit_breaker.state` | gauge, `{state}` | `server.address` (0 closed, 1 half-open, 2 open) | breaker |
 | shop-api | `shop.payment.reconciliation.pending` | gauge, `{payment}` | — | double charges / unknown outcomes |
 | shop-api | `shop.orders.placed` | counter, `{order}` | — | business throughput |
 | shop-api | `shop.cache.requests` | counter, `{request}` | `cache.result` (hit/miss), `cache.key_group` | hit ratio, stampedes |
@@ -222,21 +222,22 @@ This replaces the "full metric catalogue is written in step 2" placeholder in `d
 | shop-api | `container.cpu.usage` | gauge, `{cpu}` | — | pod CPU |
 | shop-api | `k8s.container.restarts` | updowncounter, `{restart}` | — | restarts, OOM loops |
 | shop-api | `k8s.deployment.desired` / `k8s.deployment.available` | updowncounter, `{pod}` | `k8s.deployment.name` | rollouts, capacity |
-| postgres | `postgresql.backends` | updowncounter, `{connection}` | — | connections in use |
-| postgres | `postgresql.connection.max` | gauge, `{connection}` | — | ceiling (60/150) |
+| postgres | `postgresql.backends` | updowncounter, `1` (receiver unit) | `db.namespace` | connections open |
+| postgres | `postgresql.connection.max` | gauge, `{connections}` (receiver unit) | — | ceiling (60/150) |
 | postgres | `postgresql.activity.count` | gauge, `{connection}` | `postgresql.state` (active/idle/idle_in_transaction) | pinned transactions |
 | postgres | `postgresql.connection.rejected` | counter, `{connection}` | `reason` | "too many clients" |
-| postgres | `postgresql.lock.waits` | gauge, `{lock}` | `postgresql.lock.mode`, `postgresql.table.name` | row-lock convoys |
-| postgres | `postgresql.lock.wait_time` | histogram, `s` | `postgresql.table.name` | lock wait duration |
-| postgres | `postgresql.sequential_scans` / `postgresql.index.scans` | counter, `{scan}` | `postgresql.table.name` (+ index name) | missing index vs N+1 |
-| postgres | `postgresql.rows` | counter, `{row}` | `postgresql.operation`, table | rows scanned |
+| postgres | `postgresql.lock.waits` | gauge, `{lock}` | `postgresql.lock.mode`, `db.collection.name` | row-lock convoys |
+| postgres | `postgresql.lock.wait_time` | histogram, `s` | `db.collection.name` | lock wait duration |
+| postgres | `postgresql.sequential_scans` (`{sequential_scan}`) / `postgresql.index.scans` (`{scans}`) | counter | `db.namespace`, `db.collection.name` (+ `postgresql.index.name`) | missing index vs N+1 |
+| postgres | `postgresql.rows.scanned` | counter, `{row}` | `db.namespace`, `db.collection.name` | rows read by scans (not the receiver's `postgresql.rows`, which means live/dead rows) |
+| postgres | `postgresql.operations` / `postgresql.commits` / `postgresql.rollbacks` | counter, `1` (receiver units) | `operation` (ins/upd), `db.namespace`, `db.collection.name` | writes, transaction outcomes |
 | postgres | `postgresql.statement.timeouts` | counter, `{statement}` | — | SQL timeout |
 | postgres | `system.cpu.utilization` | gauge, `1` | — | DB CPU |
 | postgres | `postgresql.index.build.progress` | gauge, `1` | index name | concurrent index build |
-| pgbouncer | `pgbouncer.clients` / `pgbouncer.servers` | updowncounter | `state` (active/waiting/idle) | multiplexing, pinning |
+| pgbouncer | `pgbouncer.clients` / `pgbouncer.servers` | updowncounter | `state` (active/waiting/idle) | multiplexing, pinning (the collector has no pgbouncer receiver, so these names are ours) |
 | redis | `redis.clients.connected`, `redis.commands`, `redis.keys.expired`, `redis.memory.used` | mixed | — | cache health, synchronised expiry |
 
-Before implementing each `postgresql.*`, `pgbouncer.*` and `redis.*` metric, check its name and attributes against the OpenTelemetry Collector receiver docs (postgresql, redis) and reuse the receiver's naming where it has one. The ones the receiver lacks (`activity.count`, `lock.*`, `connection.rejected`, `statement.timeouts`, `index.build.progress`) keep the names above.
+Names and attributes were checked against the OpenTelemetry Collector contrib receiver metadata (`postgresqlreceiver`, `redisreceiver`; there is no pgbouncer receiver) on 2026-11-23, and the receiver's name, unit and attribute names are reused where it has the metric (note `db.namespace` / `db.collection.name`, not `postgresql.table.name`). The ones the receiver lacks (`activity.count`, `lock.*`, `connection.rejected`, `statement.timeouts`, `rows.scanned`, `index.build.progress`) keep our names. Redis: `redis.clients.connected`, `redis.commands` (`{ops}/s`), `redis.keys.expired`, `redis.memory.used`, `redis.keyspace.hits` / `redis.keyspace.misses`, `redis.db.keys` are all receiver metrics.
 
 ### Logs
 

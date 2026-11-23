@@ -58,6 +58,72 @@ const stat = (title, expr, { unit, legend } = {}) => ({
 
 const J = 'job="wintergear/shop-api"';
 
+const R = '$__rate_interval';
+const hq = (q, metric, by = '', extra = '') => `histogram_quantile(${q}, sum by (le${by ? ', ' + by : ''}) (rate(${metric}_bucket{${J}${extra}}[${R}])))`;
+
+// ---------------------------------------------------------------- Requests
+row('HTTP requests (shop-api)');
+layout([
+  ts('Requests per second by route', [[`sum by (http_route) (rate(http_server_request_duration_seconds_count{${J}}[${R}]))`, '{{http_route}}']], { unit: 'reqps', stack: true }),
+  ts('Responses per second by status', [[`sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count{${J}}[${R}]))`, '{{http_response_status_code}}']], { unit: 'reqps', stack: true }),
+  ts('5xx and 429 share of requests', [
+    [`sum(rate(http_server_request_duration_seconds_count{${J},http_response_status_code=~"5.."}[${R}])) / sum(rate(http_server_request_duration_seconds_count{${J}}[${R}]))`, '5xx'],
+    [`sum(rate(http_server_request_duration_seconds_count{${J},http_response_status_code="429"}[${R}])) / sum(rate(http_server_request_duration_seconds_count{${J}}[${R}]))`, '429'],
+  ], { unit: 'percentunit' }),
+  ts('Latency p50 / p95 / p99 (all routes)', [[hq(0.5, 'http_server_request_duration_seconds'), 'p50'], [hq(0.95, 'http_server_request_duration_seconds'), 'p95'], [hq(0.99, 'http_server_request_duration_seconds'), 'p99']], { unit: 's' }),
+  ts('Checkout latency p50 / p95', [[hq(0.5, 'http_server_request_duration_seconds', '', ',http_route="/api/checkout"'), 'p50'], [hq(0.95, 'http_server_request_duration_seconds', '', ',http_route="/api/checkout"'), 'p95']], { unit: 's', desc: 'Exemplar dots link to traces.' }),
+  ts('p95 by route', [[hq(0.95, 'http_server_request_duration_seconds', 'http_route'), '{{http_route}}']], { unit: 's' }),
+  ts('Errors by type', [[`sum by (error_type) (rate(http_server_request_duration_seconds_count{${J},error_type!=""}[${R}]))`, '{{error_type}}']], { unit: 'reqps', stack: true }),
+  ts('Requests in flight', [[`sum by (http_route) (http_server_active_requests{${J}})`, '{{http_route}}']]),
+  ts('DB statements per request (p50, checkout)', [[hq(0.5, 'shop_db_queries_per_request', '', ',http_route="/api/checkout"'), 'p50'], [hq(0.95, 'shop_db_queries_per_request', '', ',http_route="/api/checkout"'), 'p95']]),
+]);
+
+row('Connection pools (shop-api)');
+layout([
+  ts('Pool connections in use vs size', [[`db_client_connection_count{${J},db_client_connection_state="used"}`, '{{instance}} used'], [`db_client_connection_max{${J}}`, '{{instance}} max']]),
+  ts('Requests waiting for a connection', [[`db_client_connection_pending_requests{${J}}`, '{{instance}}']]),
+  ts('Pool wait p95', [[hq(0.95, 'db_client_connection_wait_time_seconds'), 'p95']], { unit: 's' }),
+  ts('Pool acquire timeouts per second', [[`sum by (instance) (rate(db_client_connection_timeouts_total{${J}}[${R}]))`, '{{instance}}']], { unit: 'ops' }),
+  ts('DB operation p95 by table and operation', [[hq(0.95, 'db_client_operation_duration_seconds', 'db_collection_name, db_operation_name'), '{{db_operation_name}} {{db_collection_name}}']], { unit: 's' }),
+  ts('DB operation errors per second', [[`sum by (error_type) (rate(db_client_operation_duration_seconds_count{${J},error_type!=""}[${R}]))`, '{{error_type}}']], { unit: 'ops' }),
+], 3);
+
+row('Payments');
+layout([
+  ts('Provider call p95 by provider', [[hq(0.95, 'http_client_request_duration_seconds', 'server_address'), '{{server_address}}']], { unit: 's' }),
+  ts('Provider responses per second', [[`sum by (server_address, http_response_status_code, error_type) (rate(http_client_request_duration_seconds_count{${J}}[${R}]))`, '{{server_address}} {{http_response_status_code}} {{error_type}}']], { unit: 'reqps' }),
+  ts('Payment attempts by outcome', [[`sum by (outcome) (rate(shop_payment_attempts_total{${J}}[${R}]))`, '{{outcome}}']], { unit: 'ops', stack: true }),
+  ts('Orders placed per second', [[`sum(rate(shop_orders_placed_total{${J}}[${R}]))`, 'orders']], { unit: 'ops' }),
+], 4);
+
+row('Postgres');
+layout([
+  ts('Backends vs max_connections', [[`postgresql_backends`, 'backends'], [`postgresql_connection_max`, 'max_connections']]),
+  ts('Sessions by state', [[`postgresql_activity_count`, '{{postgresql_state}}']], { stack: true }),
+  ts('Row-lock waits (sessions)', [[`postgresql_lock_waits`, '{{db_collection_name}}']]),
+  ts('Lock wait time p95', [[`histogram_quantile(0.95, sum by (le) (rate(postgresql_lock_wait_time_seconds_bucket[${R}])))`, 'p95']], { unit: 's' }),
+  ts('Sequential vs index scans per second', [[`sum by (db_collection_name) (rate(postgresql_sequential_scans_total[${R}]))`, 'seq {{db_collection_name}}'], [`sum by (db_collection_name) (rate(postgresql_index_scans_total[${R}]))`, 'index {{db_collection_name}}']], { unit: 'ops' }),
+  ts('Rows scanned per second', [[`sum by (db_collection_name) (rate(postgresql_rows_scanned_total[${R}]))`, '{{db_collection_name}}']]),
+  ts('Database CPU', [[`system_cpu_utilization_ratio{service_name="postgres"}`, 'cpu']], { unit: 'percentunit', max: 1 }),
+  ts('Commits / rollbacks per second', [[`sum(rate(postgresql_commits_total[${R}]))`, 'commits'], [`sum(rate(postgresql_rollbacks_total[${R}]))`, 'rollbacks']], { unit: 'ops' }),
+  ts('Connections rejected, statement timeouts', [[`sum(rate(postgresql_connection_rejected_total[${R}]))`, 'rejected'], [`sum(rate(postgresql_statement_timeouts_total[${R}]))`, 'statement timeouts']], { unit: 'ops' }),
+], 3);
+
+row('Logs and traces');
+layout([
+  logs('shop-api logs', '{service_name="shop-api"} | http_response_status_code != "200" | http_response_status_code != "201"'),
+  logs('postgres logs', '{service_name="postgres"}'),
+], 2);
+panels.push({
+  id: id++,
+  type: 'table',
+  title: 'Recent checkout traces',
+  datasource: tempo,
+  gridPos: { x: 0, y, w: 24, h: 9 },
+  targets: [{ refId: 'A', datasource: tempo, queryType: 'traceql', query: '{ resource.service.name = "shop-api" && name = "POST /api/checkout" }', limit: 20, tableType: 'traces' }],
+});
+y += 9;
+
 // ---------------------------------------------------------------- Pods and memory
 row('shop-api pods and memory');
 layout([

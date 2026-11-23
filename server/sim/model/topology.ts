@@ -8,7 +8,7 @@ import { CAL } from '../calibration.ts';
 import { displayVersion } from '../releases.ts';
 import type { IdGen } from '../util/ids.ts';
 import type { Rng } from '../util/rng.ts';
-import { CONFIG_FIELDS, configOf, type Pod, type PodConfig, type PodSpec, type RuntimeState, type Transition } from './runtime.ts';
+import { CONFIG_FIELDS, configOf, infraOf, type Pod, type PodConfig, type PodSpec, type RuntimeState, type Transition } from './runtime.ts';
 
 const MiB = 1024 * 1024;
 const NAMESPACE = 'wintergear';
@@ -121,6 +121,9 @@ export class Topology {
       deployment: { name: DEPLOYMENT, desired: state.replicas, spec, replicaSets: [{ rsHash: spec.rsHash, version: spec.version, createdMs: startMs }] },
       restartSchedule: null,
       configRevision: 1,
+      infra: infraOf(state),
+      db: { cpuQueue: 0, waitMs: 0, lockWaitMs: 0, cpuRho: 0 },
+      reconciliationPending: 0,
     };
     // The system was already running when the run starts: pods are old, ready, and have not leaked yet.
     for (let i = 0; i < state.replicas; i++) {
@@ -172,6 +175,8 @@ export class Topology {
       heap: { baseBytes: base, leakedBytes: 0, usedBytes: base, limitBytes: (spec.memoryMiB - CAL.memory.heapLimitHeadroomMiB) * MiB, workingSetBytes: base },
       gc: { share: CAL.memory.gcShareBase, lastMajorPauseMs: 0 },
       served: 0,
+      queues: { pool: 0, loop: 0 },
+      breaker: { state: 0, openedAtMs: 0, calls: 0, failures: 0 },
     };
     this.rt.pods.push(pod);
     return pod;
@@ -369,6 +374,8 @@ export class Topology {
       p.heap.workingSetBytes = p.heap.baseBytes;
       p.gc = { share: CAL.memory.gcShareBase, lastMajorPauseMs: 0 };
       p.served = 0;
+      p.queues = { pool: 0, loop: 0 };
+      p.breaker = { state: 0, openedAtMs: 0, calls: 0, failures: 0 };
       p.registry.reset(restartAt);
       this.ctx.emitEvent(restartAt, { type: 'Normal', reason: 'Pulled', kind: 'Pod', name: p.name, message: `Container image "registry.wintergear.example/shop-api:${p.spec.version}" already present on machine` });
       this.ctx.emitEvent(restartAt, { type: 'Normal', reason: 'Started', kind: 'Pod', name: p.name, message: 'Started container shop-api' });

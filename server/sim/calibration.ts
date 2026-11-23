@@ -19,12 +19,8 @@ export const CAL = {
     /** AR(1) noise on the arrival rate. */
     noiseSigma: 0.025,
     noiseCorrelation: 0.8,
-    /** Share of checkout requests per SKU popularity class: [share of traffic, number of SKUs]. */
-    skuClasses: [
-      { share: 0.1, skus: 40 },
-      { share: 0.3, skus: 400 },
-      { share: 0.6, skus: 6000 },
-    ],
+    /** Share of catalogue listings served from the pod's own in-process memory (no database, no Redis). Browsing stays responsive when the pool is busy. */
+    catalogMemoryHit: 0.85,
     /** Items per cart for the legacy N+1 path: uniform integer range. */
     cartItems: [3, 15] as [number, number],
   },
@@ -101,6 +97,125 @@ export const CAL = {
     immediateDelayMs: [50, 400] as [number, number],
     /** With back-off: base delay doubles per attempt, with jitter. */
     backoffBaseMs: 1500,
+  },
+
+  // -------------------------------------------------------------- postgres
+  db: {
+    /** CPU cores of Postgres by size. "large" roughly doubles capacity. */
+    coresStandard: 16,
+    coresLarge: 32,
+    /** Network round trip per statement, ms. */
+    rttMs: 0.5,
+    /** Log-space sigma of statement latency. */
+    sigma: 0.28,
+    /** Background CPU use (autovacuum, replication), in cores. */
+    backgroundCores: 0.4,
+    /** CPU milliseconds per statement at idle. */
+    cpuMs: {
+      productsSelect: 0.9,
+      seqScanReservations: 9,
+      indexScanReservations: 1.3,
+      inventorySelect: 1.2,
+      inventoryBatchSelect: 2.4,
+      cartInsert: 1.1,
+      updateInventory: 1.6,
+      insertOrder: 1.4,
+      updateOrder: 1.2,
+      begin: 0.15,
+      commit: 0.8,
+      rollback: 0.3,
+    },
+    /** I/O wait added to a sequential scan (buffer misses); not CPU, so it does not load the cores. */
+    seqScanIoMs: 24,
+    /** Rows touched per statement, for postgresql.rows.scanned. */
+    rows: { seqScanReservations: 380000, indexScanReservations: 3, inventorySelect: 1, inventoryBatchSelect: 9, productsSelect: 24 },
+    /** CREATE INDEX CONCURRENTLY adds this many cores of load while it runs. */
+    indexBuildCores: 3.5,
+  },
+
+  // ------------------------------------------------------------------ cache
+  cache: {
+    redisMedianMs: 0.7,
+    redisSigma: 0.3,
+    /** All keys expire together at this interval (naive TTL). */
+    ttlSec: 300,
+    /** Hit ratio between refresh bursts. */
+    hitSteady: 0.97,
+    /** During the synchronised refresh, hit ratio drops to this for stampedeSec. */
+    hitDuringStampede: 0.35,
+    stampedeSec: 14,
+    /** A cold cache starts at this hit ratio and warms up over warmupSec. */
+    hitCold: 0.05,
+    warmupSec: 90,
+  },
+
+  // ------------------------------------------------------- connection pools
+  pool: {
+    /** A request waiting longer than this for a pooled connection fails. */
+    acquireTimeoutMs: 2000,
+    /** Pools keep idle connections: open = used * factor + slack, capped at the pool size. */
+    idleFactor: 1.25,
+    idleSlack: 3,
+    /** When Postgres is at its connection limit, this share of requests that cannot be served at once try to open a new connection and are rejected. */
+    rejectAggression: 0.85,
+    /** Time a failed connection attempt takes, ms. */
+    rejectMs: [4, 25] as [number, number],
+    /** Server connections Postgres keeps for itself and monitoring, outside max_connections for clients. */
+    reservedConnections: 3,
+  },
+
+  // --------------------------------------------------------------- payments
+  payment: {
+    provider: {
+      /** Normal provider latency. */
+      medianMs: 160,
+      sigma: 0.32,
+      minMs: 60,
+      maxMs: 2500,
+      /** Intermittent 5xx even when healthy. */
+      baseErrorRate: 0.002,
+      /** Card declines (HTTP 402); a business outcome, not a server error. */
+      declineRate: 0.012,
+      /** A 5xx answers this much faster than a normal call (normal latency times this). */
+      errorLatencyFactor: 0.7,
+    },
+    /** With timeout+breaker: payment calls are cut at this. */
+    guardTimeoutMs: 2000,
+    breaker: {
+      /** Needs this many calls in the window before it can open. */
+      minVolume: 10,
+      /** Opens when this share of calls failed. */
+      failureRatio: 0.5,
+      openSec: 15,
+      /** Probe calls let through per tick while half-open. */
+      probesPerTick: 3,
+    },
+    /** After an ambiguous result (timeout), the provider has often charged anyway. */
+    chargedDespiteTimeout: 0.5,
+    /** Reconciliation drains this many pending payments per second. */
+    reconcilePerSec: 0.4,
+  },
+
+  // ------------------------------------------------------------- row locks
+  locks: {
+    /** SKU popularity classes for checkout: share of orders and number of SKUs (doorbusters are the first class). */
+    skuClasses: [
+      { share: 0.2, skus: 20 },
+      { share: 0.3, skus: 300 },
+      { share: 0.5, skus: 6000 },
+    ],
+  },
+
+  // -------------------------------------------------------------- sampling
+  sampling: {
+    /** Share of requests whose trace is kept (head sampling). */
+    traceHead: 0.01,
+    /** Extra error and 429 traces kept per tick, whole service. */
+    errorTraceCapPerTick: 40,
+    /** Postgres statements slower than this are logged (log_min_duration_statement), only for traced requests. */
+    slowStatementMs: 250,
+    /** Lock waits longer than this log a "still waiting" line (deadlock_timeout). */
+    lockWaitLogMs: 1000,
   },
 };
 
