@@ -1,6 +1,32 @@
+# Dependencies and build output
 node_modules
 dist
 *.local
 *.tsbuildinfo
-.claude/
+
+# Secrets and per-machine settings (commit .env.example instead)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Claude Code: share launch config and the typecheck hook, keep personal settings local
+.claude/*
+!.claude/launch.json
+!.claude/settings.json
+
+# Local review notes
 .review/
+
+# Telemetry data, only needed if someone switches Docker volumes to local folders
+server/data/

@@ -23,6 +23,21 @@ The fake shop is built **in this repo as a separate entry point**, shown inside 
 
 The shop calls a small fake API (`/api/products`, `/api/checkout`) that reads sim state and injects errors or delay. Lab and shop communicate via `postMessage` / `BroadcastChannel`. Applying a remediation updates the sim and the shop recovers. Later the fake API can be swapped for a real backend that emits metrics to Grafana without changing shop UI.
 
+## Git workflow (hard rules)
+Two-person team, no PRs. These rules are not optional:
+- **Commit and push straight to `main`.** Do not create PRs or feature branches. A branch is allowed only for a throwaway experiment, and only when asked.
+- **Always pull before pushing:** `git pull --rebase` (each machine has `git config pull.rebase true`). Never push without pulling first, and never create merge commits on `main`.
+- **Never force-push `main`**, and never rewrite pushed history.
+- **Check before every push:** `npm run build` must pass. For changes under `server/`, `npm run obs:smoke` must also pass once it exists.
+- Small commits, pushed at least daily.
+- Only commit or push when the user asks.
+- **Stay in your own area.** The backend/observability side owns `server/`; the game side owns the lab UI (`src/App.tsx`, `src/components/`, `src/data/`).
+- **Shared contracts** — `src/sim/contract.ts`, `docs/telemetry-conventions.md` and `grafana_incident_tree_v2.json` (the design source of truth): tell the other person before changing them.
+- **Never commit secrets.** `.env` files stay local; commit `.env.example` instead. In `.claude/`, only `launch.json` and `settings.json` are shared; personal settings go in `.claude/settings.local.json` (ignored).
+
+## Plans
+- `docs/plans/step-1-observability.md` — Docker Compose stack (Grafana, Prometheus, Loki, Tempo, OTel Collector), telemetry conventions, work breakdown.
+
 ## Conventions
 - Do not copy real brand assets or Grafana's official logo; `LabLogo` is a placeholder mark.
 - Keep lab CSS and shop CSS separate.
