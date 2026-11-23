@@ -1,0 +1,11 @@
+# Force LF so configs mounted into Linux containers work on Windows checkouts
+* text=auto eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.mjs text eol=lf
+*.md text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary

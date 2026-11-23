@@ -6,7 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "obs:up": "node -e \"console.error('obs:up: not implemented yet'); process.exit(1)\"",
+    "obs:down": "node -e \"console.error('obs:down: not implemented yet'); process.exit(1)\"",
+    "obs:reset": "node -e \"console.error('obs:reset: not implemented yet'); process.exit(1)\"",
+    "obs:logs": "node -e \"console.error('obs:logs: not implemented yet'); process.exit(1)\"",
+    "obs:smoke": "node -e \"console.error('obs:smoke: not implemented yet'); process.exit(1)\""
   },
   "dependencies": {
     "lucide-react": "^0.460.0",
