@@ -121,8 +121,9 @@ export class Topology {
       deployment: { name: DEPLOYMENT, desired: state.replicas, spec, replicaSets: [{ rsHash: spec.rsHash, version: spec.version, createdMs: startMs }] },
       restartSchedule: null,
       configRevision: 1,
-      infra: infraOf(state),
+      infra: infraOf(state, startMs),
       db: { cpuQueue: 0, waitMs: 0, lockWaitMs: 0, cpuRho: 0 },
+      pb: { queue: 0, waitMs: 0 },
       reconciliationPending: 0,
     };
     // The system was already running when the run starts: pods are old, ready, and have not leaked yet.
@@ -177,6 +178,7 @@ export class Topology {
       served: 0,
       queues: { pool: 0, loop: 0 },
       breaker: { state: 0, openedAtMs: 0, calls: 0, failures: 0 },
+      admission: { tokens: 1e9, lastMs: createdMs },
     };
     this.rt.pods.push(pod);
     return pod;

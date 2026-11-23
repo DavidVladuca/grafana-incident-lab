@@ -7,13 +7,15 @@
 import { validateScenario, validateState, type Scenario, type SystemState } from '../../src/sim/contract.ts';
 import { CAL, MIB } from './calibration.ts';
 import { buildRequestLogs, POSTGRES_SOURCE } from './emit/logs.ts';
+import { PGBOUNCER_SOURCE, recordPgBouncer, recordRedis, REDIS_SOURCE, pgbouncerLog, redisLog } from './emit/sidecars.ts';
 import { deploymentMetrics, recordPodMetrics } from './emit/podMetrics.ts';
 import { recordAborted, recordPgRequest, recordPodRequest, phaseAt, DB_NAMESPACE } from './emit/requestMetrics.ts';
 import { MetricRegistry } from './emit/registry.ts';
 import { buildTrace } from './emit/traces.ts';
 import type { LogRecord, ResourceDesc, Sink, SpanRecord } from './emit/types.ts';
 import { stepMemory } from './model/memory.ts';
-import { abortRec, resetSeq, simulateRequest, type Rec } from './model/request.ts';
+import { cacheHit as cacheHitAt, expiryTimes, keyFill } from './model/cache.ts';
+import { abortRec, failRecDbLost, rateLimitedRec, resetSeq, simulateRequest, type Rec } from './model/request.ts';
 import { PROVIDER_ADDRESS, solve, type Conditions, type PodCond } from './model/resources.ts';
 import type { Pod, Transition } from './model/runtime.ts';
 import { Timeline, Topology, type K8sEvent } from './model/topology.ts';
@@ -72,6 +74,11 @@ export class Engine {
   private pending: Rec[] = [];
   private retryQueue: Retry[] = [];
   private pgRegistry: MetricRegistry;
+  private redisReg: MetricRegistry | null = null;
+  private pgbReg: MetricRegistry | null = null;
+  private cacheTick = { hits: 0, misses: 0 };
+  private rngInfra: Rng;
+  private nextPgbStats = 0;
   private errorTraceBudget = CAL.sampling.errorTraceCapPerTick;
   private lastRates = { total: 0 };
   private lastSample = new Map<string, { cpuCores: number; rps: number }>();
@@ -96,6 +103,10 @@ export class Engine {
     this.rngTrace = root.fork('trace-shape');
     this.traceIds = new IdGen(root.fork('trace-ids'));
     this.pgRegistry = new MetricRegistry(POSTGRES_SOURCE, opts.startMs);
+    this.rngInfra = root.fork('infra');
+    if (opts.state.cache === 'naive-5min') this.redisReg = new MetricRegistry(REDIS_SOURCE, opts.startMs - 3_600_000);
+    if (opts.state.pgBouncer) this.pgbReg = new MetricRegistry(PGBOUNCER_SOURCE, opts.startMs - 3_600_000);
+    this.nextPgbStats = opts.startMs + CAL.pgbouncer.statsLogSec * 1000;
     this.topology = new Topology(
       {
         timeline: this.timeline,
@@ -151,17 +162,105 @@ export class Engine {
     const prev = this.state;
     this.state = v.value;
     const transitions = this.topology.apply(prev, v.value, atMs);
-    // Infrastructure transitions (index build, Postgres restart, cache, PgBouncer) take effect immediately
-    // until item 5 plays them out.
-    const infra = this.topology.rt.infra;
-    infra.indexPresent = v.value.indexPresent;
-    infra.postgresMaxConnections = v.value.postgresMaxConnections;
-    infra.dbSize = v.value.dbSize;
-    infra.pgBouncer = v.value.pgBouncer;
-    infra.cache = v.value.cache;
+    this.applyInfra(prev, v.value, atMs);
     this.transitionLog.push({ atMs, transitions });
     if (this.transitionLog.length > 20) this.transitionLog.shift();
     return transitions;
+  }
+
+  /** Infrastructure changes play out over time: an index build, a Postgres restart, a new cache or pooler. */
+  private applyInfra(prev: SystemState, next: SystemState, now: number): void {
+    const infra = this.topology.rt.infra;
+    const tl = this.timeline;
+    const topo = CAL.topology;
+
+    // Index: building takes a minute or two and loads Postgres; dropping is instant.
+    if (!prev.indexPresent && next.indexPresent && !infra.indexBuild && !infra.indexPresent) {
+      const dur = this.rngInfra.range(topo.indexBuildSec[0], topo.indexBuildSec[1]) * 1000;
+      infra.indexBuild = { startMs: now, endMs: now + dur };
+      this.pgLog(now, 'INFO', 'LOG:  statement: CREATE INDEX CONCURRENTLY reservations_sku_status_idx ON reservations (sku, status)');
+      tl.schedule(now + dur, () => {
+        if (!infra.indexBuild || infra.indexBuild.endMs !== now + dur) return; // cancelled
+        infra.indexBuild = null;
+        infra.indexPresent = true;
+        this.pgLog(now + dur, 'INFO', `LOG:  duration: ${dur.toFixed(3)} ms  statement: CREATE INDEX CONCURRENTLY reservations_sku_status_idx ON reservations (sku, status)\nLOG:  CREATE INDEX CONCURRENTLY reservations_sku_status_idx completed`);
+      });
+    } else if (prev.indexPresent && !next.indexPresent) {
+      infra.indexPresent = false;
+      infra.indexBuild = null;
+      this.pgLog(now, 'INFO', 'LOG:  statement: DROP INDEX reservations_sku_status_idx');
+    }
+
+    // Postgres restart (new max_connections or instance size): a short blip of connection errors, then new limits.
+    if (prev.postgresMaxConnections !== next.postgresMaxConnections || prev.dbSize !== next.dbSize) {
+      const from = now + 1000;
+      const to = from + this.rngInfra.range(topo.pgBlipSec[0], topo.pgBlipSec[1]) * 1000;
+      infra.pgDown = { fromMs: from, toMs: to };
+      tl.schedule(from, () => {
+        this.pgLog(from, 'WARN', 'LOG:  received fast shutdown request');
+        this.pgLog(from + 300, 'INFO', 'LOG:  database system is shut down');
+        for (const rec of this.pending) {
+          if (rec.endMs > from && rec.conn.some((iv) => iv[0] < from && (iv[1] === 0 || iv[1] > from))) {
+            failRecDbLost(rec, from);
+            if (!rec.traced && this.errorTraceBudget > 0) {
+              rec.traced = true;
+              this.errorTraceBudget--;
+            }
+          }
+        }
+      });
+      tl.schedule(to, () => {
+        infra.pgDown = null;
+        infra.postgresMaxConnections = this.state.postgresMaxConnections;
+        infra.dbSize = this.state.dbSize;
+        this.pgRegistry.reset(to);
+        this.pgLog(to - 800, 'INFO', 'LOG:  database system was shut down at ' + new Date(from).toISOString());
+        this.pgLog(to, 'INFO', `LOG:  database system is ready to accept connections (max_connections = ${infra.postgresMaxConnections})`);
+      });
+    }
+
+    // PgBouncer and Redis: a new instance appears after a few seconds (a cache starts cold); removal is immediate.
+    if (!prev.pgBouncer && next.pgBouncer) {
+      const at = now + topo.sidecarStartSec * 1000;
+      this.topologyEvent(now, 'pgbouncer-0', 'Created pod pgbouncer-0');
+      tl.schedule(at, () => {
+        if (!this.state.pgBouncer) return;
+        infra.pgBouncer = true;
+        infra.pgBouncerSinceMs = at;
+        this.pgbReg = new MetricRegistry(PGBOUNCER_SOURCE, at);
+        this.nextPgbStats = at + CAL.pgbouncer.statsLogSec * 1000;
+        this.logs.push(pgbouncerLog(at, 'INFO', 'LOG  process up: PgBouncer 1.23.1, libevent 2.1.12-stable (epoll), adns: c-ares 1.27.0, tls: OpenSSL 3.3.2'));
+        this.topologyEvent(at, 'pgbouncer-0', 'Started container pgbouncer');
+      });
+    } else if (prev.pgBouncer && !next.pgBouncer) {
+      infra.pgBouncer = false;
+      infra.pgBouncerSinceMs = null;
+      this.pgbReg = null;
+    }
+    if (prev.cache === 'none' && next.cache === 'naive-5min') {
+      const at = now + topo.sidecarStartSec * 1000;
+      this.topologyEvent(now, 'redis-0', 'Created pod redis-0');
+      tl.schedule(at, () => {
+        if (this.state.cache !== 'naive-5min') return;
+        infra.cache = 'naive-5min';
+        infra.cacheSinceMs = at;
+        this.redisReg = new MetricRegistry(REDIS_SOURCE, at);
+        this.logs.push(redisLog(at, 'INFO', 'Ready to accept connections tcp'));
+        this.topologyEvent(at, 'redis-0', 'Started container redis');
+      });
+    } else if (prev.cache !== 'none' && next.cache === 'none') {
+      infra.cache = 'none';
+      infra.cacheSinceMs = null;
+      this.redisReg = null;
+    }
+  }
+
+  private pgLog(timeMs: number, severity: LogRecord['severity'], body: string): void {
+    this.logs.push({ resource: POSTGRES_SOURCE, timeMs, severity, body, attrs: {} });
+  }
+
+  private topologyEvent(timeMs: number, pod: string, message: string): void {
+    this.k8sEvent(timeMs, { type: 'Normal', reason: message.startsWith('Created') ? 'SuccessfulCreate' : 'Started', kind: 'Pod', name: pod, message });
   }
 
   applyScenario(next: Scenario): void {
@@ -179,7 +278,11 @@ export class Engine {
     while (this.lastTickEnd + dt <= nowMs) {
       this.tick(this.lastTickEnd, this.lastTickEnd + dt);
       this.lastTickEnd += dt;
-      if (++n % flushEvery === 0) await this.sink.flush();
+      if (++n % flushEvery === 0) {
+        await this.sink.flush();
+        // Let the event loop breathe (control API, test runner) during long catch-ups such as backfill.
+        await new Promise<void>((r) => setImmediate(r));
+      }
     }
     if (n % flushEvery !== 0) await this.sink.flush();
   }
@@ -273,6 +376,35 @@ export class Engine {
       byPod.get(pod)!.push(a);
     }
 
+    // ---- checkout rate limit: excess requests get a 429 and never reach the pool
+    const limited: Arrival[] = [];
+    const nServing = Math.max(1, serving.filter((p) => p.endMs === undefined).length);
+    for (const p of serving) {
+      const lim = p.config.admissionRps;
+      const mine = byPod.get(p);
+      if (lim === null || !mine || p.endMs !== undefined) {
+        p.admission = { tokens: 1e9, lastMs: t0 };
+        continue;
+      }
+      const perPod = lim / nServing;
+      const burst = Math.max(1, perPod * CAL.admission.burstSec);
+      const co = mine.filter((a) => a.route === 'checkout').sort((x, y) => x.startMs - y.startMs);
+      let tokens = Math.min(burst, p.admission.tokens);
+      let last = Math.max(p.admission.lastMs, t0 - 1000);
+      const reject = new Set<Arrival>();
+      for (const a of co) {
+        tokens = Math.min(burst, tokens + ((a.startMs - last) / 1000) * perPod);
+        last = a.startMs;
+        if (tokens >= 1) tokens -= 1;
+        else reject.add(a);
+      }
+      p.admission = { tokens, lastMs: last };
+      if (reject.size) {
+        byPod.set(p, mine.filter((a) => !reject.has(a)));
+        for (const a of reject) limited.push(a);
+      }
+    }
+
     // ---- resource conditions for this tick
     const podInputs = serving
       .filter((p) => byPod.has(p) || win.has(p))
@@ -283,13 +415,31 @@ export class Engine {
         for (const a of byPod.get(pod) ?? []) r[a.route] += 1 / secs;
         return { pod, rates: r };
       });
-    const cacheHit = this.topology.rt.infra.cache === 'naive-5min' ? CAL.cache.hitSteady : 0;
-    const conds = solve({ pods: podInputs, rt: this.topology.rt, scenario: this.scenario, provider: this.state.paymentProvider, cacheHit, extraDbCores: 0, dtSec });
+    const infra = this.topology.rt.infra;
+    const cacheHit = infra.cache === 'naive-5min' && infra.cacheSinceMs !== null ? cacheHitAt({ sinceMs: infra.cacheSinceMs }, (t0 + t1) / 2) : 0;
+    const build = infra.indexBuild;
+    const extraDbCores = build && t0 < build.endMs ? CAL.db.indexBuildCores : 0;
+    const pgDownWindow: [number, number] | null = infra.pgDown ? [infra.pgDown.fromMs, infra.pgDown.toMs] : null;
+    const conds = solve({ pods: podInputs, rt: this.topology.rt, scenario: this.scenario, provider: this.state.paymentProvider, cacheHit, extraDbCores, pgDown: pgDownWindow, dtSec });
     this.lastConditions = conds;
     const condOf = new Map<Pod, PodCond>(conds.pods.map((c) => [c.pod, c]));
 
-    // ---- simulate every arrival
+    // ---- simulate every arrival (rate-limited ones first: they are cheap 429s)
+    for (const a of limited) {
+      const pc = condOf.get(a.pod);
+      if (!pc) continue;
+      const rec = rateLimitedRec(pc, a.route, a.startMs, a.attempt, a.afterAmbiguous, this.rngReq);
+      this.stats.requests++;
+      rec.traced = this.rngSample.float() < CAL.sampling.traceHead;
+      if (!rec.traced && this.errorTraceBudget > CAL.sampling.errorTraceCapPerTick * 0.8) {
+        rec.traced = true;
+        this.errorTraceBudget--;
+      }
+      this.pending.push(rec);
+    }
+    const limitedSet = new Set(limited);
     for (const a of arrivals) {
+      if (limitedSet.has(a)) continue;
       const pc = condOf.get(a.pod);
       if (!pc) continue;
       const rec = simulateRequest(conds, pc, a.route, a.startMs, a.attempt, a.afterAmbiguous, this.rngReq);
@@ -346,7 +496,12 @@ export class Engine {
     }
 
     this.recordPostgres(t1, snap, conds);
+    this.recordSidecars(t0, t1, snap, conds, pods);
     const available = this.topology.alive().filter((p) => p.phase === 'ready').length;
+    // A process that is told to stop flushes its metrics one last time (a crash does not).
+    for (const p of pods) {
+      if (p.phase === 'gone' && p.endMs !== undefined && p.endMs > t0 && p.endMs <= t1 && p.lastOom?.atMs !== p.endMs) this.sink.metrics(p.registry.collect(p.endMs));
+    }
     this.sink.metrics(deploymentMetrics(this.topology.rt, available, t1, this.startMs));
 
     if (this.logs.length) {
@@ -385,6 +540,8 @@ export class Engine {
       recordPgRequest(this.pgRegistry, rec);
     }
     if (failed) this.stats.errors++;
+    if (rec.cache === 'hit') this.cacheTick.hits++;
+    else if (rec.cache === 'miss') this.cacheTick.misses++;
 
     // Payment bookkeeping: breaker statistics and reconciliation.
     const pay = rec.payment;
@@ -480,26 +637,72 @@ export class Engine {
   private recordPostgres(t1: number, snap: ReturnType<Engine['snapshot']>, conds: Conditions): void {
     const reg = this.pgRegistry;
     const infra = this.topology.rt.infra;
+    // Postgres is down: it emits nothing until it is back.
+    if (infra.pgDown && t1 > infra.pgDown.fromMs && t1 <= infra.pgDown.toMs) return;
     let open = 0;
-    for (const pod of this.topology.pods) {
-      if (pod.phase === 'gone' || pod.phase === 'down' || pod.endMs !== undefined) continue;
-      const ps = snap.pods.get(pod);
-      const used = (ps?.poolPending ?? 0) > 0 || pod.queues.pool > 1 ? pod.config.poolPerReplica : Math.min(pod.config.poolPerReplica, ps?.connUsed ?? 0);
-      open += Math.min(pod.config.poolPerReplica, Math.ceil(used * CAL.pool.idleFactor + CAL.pool.idleSlack));
+    if (infra.pgBouncer) {
+      // Server connections belong to PgBouncer, not to the app pools.
+      open = Math.min(conds.pb.servers, Math.ceil(conds.pb.busy * CAL.pool.idleFactor + 2));
+    } else {
+      for (const pod of this.topology.pods) {
+        if (pod.phase === 'gone' || pod.phase === 'down' || pod.endMs !== undefined) continue;
+        const ps = snap.pods.get(pod);
+        const used = (ps?.poolPending ?? 0) > 0 || pod.queues.pool > 1 ? pod.config.poolPerReplica : Math.min(pod.config.poolPerReplica, ps?.connUsed ?? 0);
+        open += Math.min(pod.config.poolPerReplica, Math.ceil(used * CAL.pool.idleFactor + CAL.pool.idleSlack));
+      }
+    }
+    if (infra.indexBuild) {
+      const b = infra.indexBuild;
+      reg.gauge('postgresql.index.build.progress', '1', { 'postgresql.index.name': 'reservations_sku_status_idx' }, 'Progress of CREATE INDEX CONCURRENTLY').set(Math.min(1, Math.max(0, (t1 - b.startMs) / (b.endMs - b.startMs))));
     }
     const clientCap = Math.max(1, infra.postgresMaxConnections - CAL.pool.reservedConnections);
     const clients = Math.min(clientCap, open);
     const backends = clients + CAL.pool.reservedConnections;
     reg.upDown('postgresql.backends', '1', { 'db.namespace': DB_NAMESPACE }, 'Number of backends').set(backends);
     reg.gauge('postgresql.connection.max', '{connections}', {}, 'Configured maximum number of client connections').set(infra.postgresMaxConnections);
-    const active = Math.min(clients, snap.activeStmts);
-    const idleTx = Math.min(clients - active, snap.idleInTx);
+    const idleTx = Math.min(clients, snap.idleInTx);
+    const active = Math.min(clients - idleTx, snap.activeStmts);
     reg.gauge('postgresql.activity.count', '{connection}', { 'postgresql.state': 'active' }, 'Backends by state').set(active);
     reg.gauge('postgresql.activity.count', '{connection}', { 'postgresql.state': 'idle_in_transaction' }, 'Backends by state').set(idleTx);
     reg.gauge('postgresql.activity.count', '{connection}', { 'postgresql.state': 'idle' }, 'Backends by state').set(Math.max(0, backends - active - idleTx));
     reg.gauge('postgresql.lock.waits', '{lock}', { 'postgresql.lock.mode': 'ShareLock', 'db.collection.name': 'inventory' }, 'Sessions waiting for a row lock').set(snap.lockWaiting);
     reg.gauge('system.cpu.utilization', '1', {}, 'CPU utilisation of the database host').set(Math.min(0.99, Math.max(0, conds.db.rho + 0.02 * (this.rngHeap.float() - 0.5))));
     this.sink.metrics(reg.collect(t1));
+  }
+
+  private recordSidecars(t0: number, t1: number, snap: ReturnType<Engine['snapshot']>, conds: Conditions, pods: Pod[]): void {
+    const infra = this.topology.rt.infra;
+    const dtSec = (t1 - t0) / 1000;
+    const podsUp = pods.filter((p) => p.phase !== 'gone' && p.phase !== 'down' && p.endMs === undefined).length;
+    if (this.redisReg && infra.cache === 'naive-5min' && infra.cacheSinceMs !== null) {
+      const since = { sinceMs: infra.cacheSinceMs };
+      const bursts = expiryTimes(infra.cacheSinceMs, t0, t1).length;
+      if (bursts > 0) {
+        const keys = CAL.cache.keys;
+        this.logs.push(redisLog(expiryTimes(infra.cacheSinceMs, t0, t1)[0]!, 'INFO', `${keys} keys expired in the active expire cycle (db0): all keys shared one TTL`));
+      }
+      recordRedis(this.redisReg, { hits: this.cacheTick.hits, misses: this.cacheTick.misses, fill: keyFill(since, t1), expired: bursts * CAL.cache.keys, clients: podsUp * 2 + 1, dtSec });
+      this.sink.metrics(this.redisReg.collect(t1));
+    }
+    this.cacheTick = { hits: 0, misses: 0 };
+    if (this.pgbReg && infra.pgBouncer) {
+      const busy = Math.round(conds.pb.busy);
+      let open = 0;
+      for (const [pod, ps] of snap.pods) open += Math.min(pod.config.poolPerReplica, Math.ceil(ps.connUsed * CAL.pool.idleFactor + CAL.pool.idleSlack));
+      const waiting = Math.round(this.topology.rt.pb.queue);
+      const serversOpen = Math.min(conds.pb.servers, Math.ceil(conds.pb.busy * CAL.pool.idleFactor + 2));
+      recordPgBouncer(this.pgbReg, { clientsActive: Math.min(busy + waiting, open), clientsWaiting: waiting, clientsIdle: Math.max(0, open - busy - waiting), serversActive: Math.min(busy, conds.pb.servers), serversIdle: Math.max(0, serversOpen - busy) });
+      this.sink.metrics(this.pgbReg.collect(t1));
+      if (conds.pb.abandon > 0.01) {
+        const n = Math.min(5, Math.ceil(conds.pb.abandon * 20));
+        for (let i = 0; i < n; i++) this.logs.push(pgbouncerLog(t0 + this.rngInfra.float() * (t1 - t0), 'WARN', `LOG  C-0x${(0x55d0c0a0 + this.rngInfra.int(0, 0xffff)).toString(16)}: shop/app@10.0.4.${this.rngInfra.int(10, 250)}:${this.rngInfra.int(30000, 60000)} closing because: query_wait_timeout (age=${Math.round(conds.pb.maxWaitMs / 1000)}s)`));
+      }
+      if (t1 >= this.nextPgbStats) {
+        this.nextPgbStats += CAL.pgbouncer.statsLogSec * 1000;
+        const x = Math.round(conds.pb.lambda);
+        this.logs.push(pgbouncerLog(t1, 'INFO', `LOG  stats: ${x} xacts/s, ${Math.round(x * 3)} queries/s, in ${Math.round(x * 0.4)} B/s, out ${Math.round(x * 5.1)} B/s, xact ${Math.round(conds.db.detMs * 1000 + 900)} us, query ${Math.round(conds.db.detMs * 1000 + 400)} us, wait ${Math.round((conds.pb.detMs + conds.pb.stochMs) * 1000)} us`));
+      }
+    }
   }
 
   // ------------------------------------------------------------- status

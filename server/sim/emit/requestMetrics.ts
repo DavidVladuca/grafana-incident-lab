@@ -94,6 +94,7 @@ export function recordPgRequest(reg: MetricRegistry, rec: Rec): void {
 
 export function phaseAt(rec: Rec, t: number): Phase | undefined {
   const off = t - rec.startMs;
-  for (const p of rec.phases) if (p.k === 'sql' && p.s <= off && off < p.s + p.d) return p;
+  // Time spent waiting for a PgBouncer server connection is not the database executing anything.
+  for (const p of rec.phases) if (p.k === 'sql' && p.s + (p.pb ?? 0) <= off && off < p.s + p.d) return p;
   return undefined;
 }

@@ -147,6 +147,28 @@ export const CAL = {
     /** A cold cache starts at this hit ratio and warms up over warmupSec. */
     hitCold: 0.05,
     warmupSec: 90,
+    /** Keys held when the cache is full; drives redis.db.keys, memory and the size of the expiry burst. */
+    keys: 12000,
+    bytesPerKey: 1100,
+    baseMemoryMiB: 9,
+  },
+
+  // -------------------------------------------------------------- pgbouncer
+  pgbouncer: {
+    /** Server connections PgBouncer keeps to Postgres (default_pool_size). */
+    poolSize: 24,
+    /** A client waiting longer than this for a server connection is dropped (query_wait_timeout). */
+    queryWaitTimeoutMs: 2000,
+    /** PgBouncer prints a stats line this often. */
+    statsLogSec: 60,
+  },
+
+  // -------------------------------------------------------------- admission
+  admission: {
+    /** Time to answer a 429 beyond the event loop, ms. */
+    rejectMs: 0.4,
+    /** Token bucket burst, in seconds of the limit. */
+    burstSec: 1,
   },
 
   // ------------------------------------------------------- connection pools

@@ -34,7 +34,8 @@ export interface Phase {
   status?: number;
   server?: string;
   cacheResult?: 'hit' | 'miss';
-  /** Statement was cancelled by the statement timeout. */
+  /** Time at the start of this statement spent waiting for a PgBouncer server connection. */
+  pb?: number;
   attrs?: Attrs;
 }
 
@@ -103,20 +104,32 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     errorType = type;
   };
 
+  /** Time the next statement spends waiting for a PgBouncer server connection (set at each pool acquire). */
+  let pbDebt: { ms: number; timeout: boolean } | null = null;
+  const takePb = (): { ms: number; timeout: boolean } => {
+    const d = pbDebt ?? { ms: 0, timeout: false };
+    pbDebt = null;
+    return d;
+  };
+
   const dbWait = () => c.db.detMs * (0.85 + 0.3 * rng.float()) + (c.db.stochMs > 0 ? rng.exp(c.db.stochMs) : 0);
 
   /** Run one statement of mean base cost `base` ms. Cancelled at the statement timeout. */
   const stmt = (name: string, op: string, table: string, base: number, extra: Partial<Phase> = {}, parent = -1, extraMs = 0): Phase => {
-    let d = base * rng.lognormal(1, sigma) + dbWait() + rtt + extraMs;
+    const pb = takePb();
+    let d = base * rng.lognormal(1, sigma) + dbWait() + rtt + extraMs + pb.ms;
     let err: string | undefined;
-    if (d > timeoutMs) {
+    if (pb.timeout) {
+      d = c.pb.maxWaitMs;
+      err = 'pooler_timeout';
+    } else if (d > timeoutMs) {
       d = timeoutMs;
       err = 'statement_timeout';
     }
-    const p: Phase = { k: 'sql', name, op, table, s: t, d, parent, err, ...extra };
+    const p: Phase = { k: 'sql', name, op, table, s: t, d, parent, err, pb: pb.timeout ? d : pb.ms, ...extra };
     phases.push(p);
     t += d;
-    if (err) fail(500, 'statement_timeout');
+    if (err) fail(err === 'pooler_timeout' ? 503 : 500, err);
     return p;
   };
 
@@ -145,7 +158,11 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     const s0 = t;
     let d: number;
     let err: string | undefined;
-    if (rng.chance(pool.reject)) {
+    const nowAbs = startMs + t;
+    if (c.pg.downWindow && nowAbs >= c.pg.downWindow[0] && nowAbs < c.pg.downWindow[1]) {
+      d = rng.range(CAL.pool.rejectMs[0], CAL.pool.rejectMs[1]);
+      err = 'db_unavailable';
+    } else if (rng.chance(pool.reject)) {
       d = rng.range(CAL.pool.rejectMs[0], CAL.pool.rejectMs[1]);
       err = 'too_many_clients';
     } else if (rng.chance(pool.abandon)) {
@@ -160,8 +177,12 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     const abs = startMs + s0;
     if (!poolWait) poolWait = [abs, abs + d];
     if (err) {
-      fail(err === 'pool_timeout' ? 503 : 500, err);
+      fail(err === 'pool_timeout' || err === 'db_unavailable' ? 503 : 500, err);
       return false;
+    }
+    if (c.pb.enabled) {
+      const w = c.pb.detMs * (0.85 + 0.3 * rng.float()) + (c.pb.stochMs > 0 ? rng.exp(c.pb.stochMs) : 0);
+      pbDebt = rng.chance(c.pb.abandon) ? { ms: 0, timeout: true } : { ms: Math.min(w, c.pb.maxWaitMs * 0.97), timeout: false };
     }
     return true;
   };
@@ -172,8 +193,10 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     phases.push({ k: 'avail', name: 'db.availability_check', s: s0, d: 0, parent: -1 });
     if (rel === 'legacy') {
       const n = rng.int(CAL.traffic.cartItems[0], CAL.traffic.cartItems[1]);
-      let total = 0;
-      let err: string | undefined;
+      const pb = takePb();
+      let total = pb.ms;
+      let err: string | undefined = pb.timeout ? 'pooler_timeout' : undefined;
+      if (pb.timeout) total = c.pb.maxWaitMs;
       for (let i = 0; i < n && !err; i++) {
         const d = c.db.stmt.inventory * rng.lognormal(1, sigma) + dbWait() + rtt;
         total += d;
@@ -182,9 +205,9 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
           total = timeoutMs;
         }
       }
-      phases.push({ k: 'sql', name: 'SELECT inventory', op: 'SELECT', table: 'inventory', n, s: t, d: total, parent: idx, scan: 'index', rows: n, err });
+      phases.push({ k: 'sql', name: 'SELECT inventory', op: 'SELECT', table: 'inventory', n, s: t, d: total, parent: idx, scan: 'index', rows: n, err, pb: pb.timeout ? total : pb.ms });
       t += total;
-      if (err) fail(500, 'statement_timeout');
+      if (err) fail(err === 'pooler_timeout' ? 503 : 500, err);
     } else if (rel === 'legacy-patched') {
       stmt('SELECT inventory', 'SELECT', 'inventory', c.db.stmt.inventoryBatch, { scan: 'index', rows: CAL.db.rows.inventoryBatchSelect }, idx);
     } else if (c.db.indexPresent) {
@@ -362,19 +385,15 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
   return rec;
 }
 
-/** Cut a request short because its process ended at `atMs`. Everything after is lost. */
-export function abortRec(rec: Rec, atMs: number): void {
-  rec.aborted = true;
-  rec.status = 0;
-  rec.errorType = 'aborted';
-  rec.retryable = true;
+/** Cut every interval of a request at `atMs`. */
+function truncate(rec: Rec, atMs: number, err: string): void {
   rec.endMs = atMs;
   const off = atMs - rec.startMs;
   rec.phases = rec.phases.filter((p) => p.s < off);
   for (const p of rec.phases) {
     if (p.s + p.d > off) {
       p.d = off - p.s;
-      p.err = 'aborted';
+      p.err = err;
     }
   }
   rec.conn = rec.conn.filter((iv) => iv[0] < atMs).map((iv) => [iv[0], Math.min(iv[1], atMs)]);
@@ -384,6 +403,15 @@ export function abortRec(rec: Rec, atMs: number): void {
   else if (rec.lockWait) rec.lockWait = [rec.lockWait[0], Math.min(rec.lockWait[1], atMs)];
   if (rec.poolWait && rec.poolWait[0] >= atMs) rec.poolWait = undefined;
   else if (rec.poolWait) rec.poolWait = [rec.poolWait[0], Math.min(rec.poolWait[1], atMs)];
+}
+
+/** Cut a request short because its process ended at `atMs`. Everything after is lost. */
+export function abortRec(rec: Rec, atMs: number): void {
+  rec.aborted = true;
+  rec.status = 0;
+  rec.errorType = 'aborted';
+  rec.retryable = true;
+  truncate(rec, atMs, 'aborted');
   if (rec.payment) {
     if (rec.payment.startMs >= atMs) rec.payment = undefined;
     else if (rec.payment.startMs + rec.payment.ms > atMs) {
@@ -393,4 +421,35 @@ export function abortRec(rec: Rec, atMs: number): void {
       rec.orphanCharge = true;
     }
   }
+}
+
+/** The database went away at `atMs` while this request held a connection: it fails with a 500, the process lives on. */
+export function failRecDbLost(rec: Rec, atMs: number): void {
+  truncate(rec, atMs, 'connection_lost');
+  rec.status = 500;
+  rec.errorType = 'db_connection_lost';
+  rec.retryable = true;
+  if (rec.payment && rec.payment.startMs < atMs && rec.payment.outcome === 'authorized') rec.orphanCharge = true;
+}
+
+/** A request turned away by the checkout rate limit. */
+export function rateLimitedRec(pc: PodCond, route: RouteId, startMs: number, attempt: number, afterAmbiguous: boolean, rng: Rng): Rec {
+  const loop = pc.loop.detMs * (0.85 + 0.3 * rng.float()) + (pc.loop.stochMs > 0 ? rng.exp(pc.loop.stochMs) : 0);
+  const d = loop + CAL.admission.rejectMs * rng.lognormal(1, 0.3);
+  return {
+    seq: seqCounter++,
+    route,
+    pod: pc.pod,
+    attempt,
+    afterAmbiguous,
+    startMs,
+    endMs: startMs + d,
+    status: 429,
+    errorType: '429',
+    phases: [],
+    conn: [],
+    aborted: false,
+    traced: false,
+    retryable: true,
+  };
 }

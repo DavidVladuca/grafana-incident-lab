@@ -25,7 +25,7 @@ export function makeHarness(opts: { state?: SystemState; scenario?: Scenario | P
     engine,
     sink,
     async run(minutes: number) {
-      await engine.advanceTo(engine.lastTickEnd + minutes * 60_000, 50);
+      await engine.advanceTo(engine.lastTickEnd + minutes * 60_000, 3);
     },
     now: () => engine.lastTickEnd,
     minutes: () => (engine.lastTickEnd - startMs) / 60_000,

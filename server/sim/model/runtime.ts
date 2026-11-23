@@ -75,6 +75,8 @@ export interface Pod {
   queues: { pool: number; loop: number };
   /** Payment circuit breaker of this process: 0 closed, 1 half-open, 2 open. */
   breaker: { state: 0 | 1 | 2; openedAtMs: number; calls: number; failures: number };
+  /** Token bucket for the checkout rate limit. */
+  admission: { tokens: number; lastMs: number };
 }
 
 export interface RuntimeState {
@@ -93,6 +95,7 @@ export interface RuntimeState {
   /** Infrastructure as it is right now (differs from SystemState while a transition plays out). */
   infra: Infra;
   db: { cpuQueue: number; waitMs: number; lockWaitMs: number; cpuRho: number };
+  pb: { queue: number; waitMs: number };
   /** Payments that need manual reconciliation (double charges, charges without an order). */
   reconciliationPending: number;
 }
@@ -103,9 +106,27 @@ export interface Infra {
   dbSize: SystemState['dbSize'];
   pgBouncer: boolean;
   cache: SystemState['cache'];
+  /** CREATE INDEX CONCURRENTLY in progress. */
+  indexBuild: { startMs: number; endMs: number } | null;
+  /** Postgres restart or failover: every connection fails in this interval. */
+  pgDown: { fromMs: number; toMs: number } | null;
+  /** When the cache became active (cold start), if it is. */
+  cacheSinceMs: number | null;
+  /** When PgBouncer became active, if it is. */
+  pgBouncerSinceMs: number | null;
 }
 
-export const infraOf = (s: SystemState): Infra => ({ indexPresent: s.indexPresent, postgresMaxConnections: s.postgresMaxConnections, dbSize: s.dbSize, pgBouncer: s.pgBouncer, cache: s.cache });
+export const infraOf = (s: SystemState, startMs: number): Infra => ({
+  indexPresent: s.indexPresent,
+  postgresMaxConnections: s.postgresMaxConnections,
+  dbSize: s.dbSize,
+  pgBouncer: s.pgBouncer,
+  cache: s.cache,
+  indexBuild: null,
+  pgDown: null,
+  cacheSinceMs: s.cache === 'naive-5min' ? startMs - 3_600_000 : null,
+  pgBouncerSinceMs: s.pgBouncer ? startMs - 3_600_000 : null,
+});
 
 /** A planned change when a new state is applied, as returned by PUT /state. */
 export interface Transition {

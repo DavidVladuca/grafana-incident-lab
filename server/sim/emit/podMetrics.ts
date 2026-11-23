@@ -44,5 +44,6 @@ export function deploymentMetrics(rt: RuntimeState, available: number, timeMs: n
   const attrs = { 'k8s.deployment.name': rt.deployment.name };
   reg.upDown('k8s.deployment.desired', '{pod}', attrs, 'Desired number of pods').set(rt.deployment.desired);
   reg.upDown('k8s.deployment.available', '{pod}', attrs, 'Pods ready to serve traffic').set(available);
+  reg.gauge('shop.payment.reconciliation.pending', '{payment}', {}, 'Payments that need manual reconciliation').set(Math.round(rt.reconciliationPending));
   return reg.collect(timeMs);
 }

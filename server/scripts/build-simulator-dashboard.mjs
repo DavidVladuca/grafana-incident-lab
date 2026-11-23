@@ -94,7 +94,19 @@ layout([
   ts('Provider responses per second', [[`sum by (server_address, http_response_status_code, error_type) (rate(http_client_request_duration_seconds_count{${J}}[${R}]))`, '{{server_address}} {{http_response_status_code}} {{error_type}}']], { unit: 'reqps' }),
   ts('Payment attempts by outcome', [[`sum by (outcome) (rate(shop_payment_attempts_total{${J}}[${R}]))`, '{{outcome}}']], { unit: 'ops', stack: true }),
   ts('Orders placed per second', [[`sum(rate(shop_orders_placed_total{${J}}[${R}]))`, 'orders']], { unit: 'ops' }),
-], 4);
+  ts('Circuit breaker state (0 closed, 1 half-open, 2 open)', [[`shop_payment_circuit_breaker_state{${J}}`, '{{instance}} {{server_address}}']]),
+  ts('Payments awaiting reconciliation', [[`shop_payment_reconciliation_pending{${J}}`, 'pending']]),
+], 3);
+
+row('Cache (Redis) and PgBouncer');
+layout([
+  ts('Cache hit ratio', [[`sum(rate(redis_keyspace_hits_total[${R}])) / (sum(rate(redis_keyspace_hits_total[${R}])) + sum(rate(redis_keyspace_misses_total[${R}])))`, 'hit ratio']], { unit: 'percentunit', max: 1 }),
+  ts('Keys expired per second, keys in db0', [[`sum(rate(redis_keys_expired_total[${R}]))`, 'expired/s'], [`redis_db_keys`, 'keys']]),
+  ts('Redis memory, clients, commands/s', [[`redis_memory_used_bytes`, 'memory (bytes)'], [`redis_clients_connected`, 'clients'], [`redis_commands_per_second`, 'commands/s']]),
+  ts('PgBouncer clients by state', [[`pgbouncer_clients`, '{{state}}']], { stack: true }),
+  ts('PgBouncer server connections by state', [[`pgbouncer_servers`, '{{state}}']], { stack: true }),
+  ts('Index build progress', [[`postgresql_index_build_progress_ratio`, '{{postgresql_index_name}}']], { unit: 'percentunit', max: 1 }),
+], 3);
 
 row('Postgres');
 layout([

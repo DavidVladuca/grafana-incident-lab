@@ -1,11 +1,11 @@
-// Per-tick resource model: pod CPU and GC, per-pod DB pools, Postgres connections and CPU, row locks and the
-// payment provider. Everything is derived from SystemState (via pod config and infra), Scenario and RuntimeState.
+// Per-tick resource model: pod CPU and GC, per-pod DB pools, PgBouncer, Postgres connections and CPU, row locks and
+// the payment provider. Everything is derived from SystemState (via pod config and infra), Scenario and RuntimeState.
 // Nothing here knows about design nodes or outcomes.
 
 import type { PaymentProviderId, ProviderCondition, Scenario } from '../../../src/sim/contract.ts';
 import { CAL } from '../calibration.ts';
 import type { Pod, PodConfig, RuntimeState } from './runtime.ts';
-import { sakasegawa, stationStep } from './stations.ts';
+import { stationStep } from './stations.ts';
 import { ROUTES, type RouteId, type RouteRates } from './traffic.ts';
 
 export interface PodInput {
@@ -21,8 +21,10 @@ export interface SolveInput {
   provider: PaymentProviderId;
   /** Share of cacheable reads that hit the cache (0 when there is no cache). */
   cacheHit: number;
-  /** Extra Postgres load in cores (index build, stampede refresh). */
+  /** Extra Postgres load in cores (index build). */
   extraDbCores: number;
+  /** Postgres is restarting in this interval: every connection attempt fails. */
+  pgDown: [number, number] | null;
   dtSec: number;
 }
 
@@ -59,7 +61,9 @@ export interface Conditions {
   locks: { classes: { share: number; q: number }[]; nActive: number; holdMs: number };
   provider: { cond: ProviderCondition; address: string };
   cache: { enabled: boolean; hit: number; redisMs: number };
-  pg: { clientCap: number; wanted: number; scale: number; saturated: boolean };
+  /** PgBouncer: transaction pooling between the app pools and Postgres. */
+  pb: { enabled: boolean; detMs: number; stochMs: number; abandon: number; maxWaitMs: number; busy: number; servers: number; rho: number; lambda: number };
+  pg: { clientCap: number; wanted: number; scale: number; saturated: boolean; downWindow: [number, number] | null };
 }
 
 export const PROVIDER_ADDRESS: Record<PaymentProviderId, string> = {
@@ -91,11 +95,8 @@ export function paymentStats(cond: ProviderCondition, guarded: boolean, breaker:
   mean = (1 - err) * mean + err * mean * p.errorLatencyFactor;
   let failProb = Math.min(1, err + timeoutProb * (1 - err));
   let skipProb = 0;
-  if (guarded && breaker === 2) {
-    skipProb = 1;
-  } else if (guarded && breaker === 1) {
-    skipProb = 1 - probeFrac;
-  }
+  if (guarded && breaker === 2) skipProb = 1;
+  else if (guarded && breaker === 1) skipProb = 1 - probeFrac;
   mean *= 1 - skipProb;
   failProb = skipProb + (1 - skipProb) * failProb;
   return { meanMs: mean, failProb, skipProb };
@@ -129,6 +130,9 @@ interface PodEval {
   cpuPerReq: Record<RouteId, number>;
   stmtPerReq: Record<RouteId, number>;
   connProb: Record<RouteId, number>;
+  /** PgBouncer: server-connection acquisitions per request and server-hold ms per request. */
+  pbAcq: Record<RouteId, number>;
+  pbHold: Record<RouteId, number>;
   lockHoldMs: number;
   failP: number;
 }
@@ -147,13 +151,18 @@ export function solve(inp: SolveInput): Conditions {
   const provCond = scenario.providers[inp.provider];
   const timeoutMs = Math.max(...pods.map((p) => p.pod.config.sqlTimeoutSec), 1) * 1000;
   const n = avgCartItems();
+  const pbOn = infra.pgBouncer;
+  const pbServers = Math.min(CAL.pgbouncer.poolSize, clientCap);
 
   let dbWait = rt.db.waitMs;
   let lockE = rt.db.lockWaitMs;
+  let pbWait = pbOn ? rt.pb.waitMs : 0;
   let reject = new Map<Pod, number>();
   let evals = new Map<Pod, PodEval>();
   let poolRes = new Map<Pod, ReturnType<typeof stationStep>>();
   let dbRes = stationStep(rt.db.cpuQueue, 0, 1, cores, timeoutMs, dtSec);
+  let pbRes = stationStep(rt.pb.queue, 0, 1, pbServers, CAL.pgbouncer.queryWaitTimeoutMs, dtSec);
+  let pbLambda = 0;
   let lockN = 0;
   let lockHold = 0;
   let wantedTotal = 0;
@@ -163,7 +172,7 @@ export function solve(inp: SolveInput): Conditions {
     const L = (x: number) => x + dbWait + rtt;
     let dbCores = 0;
     let stmtRate = 0;
-    let cpuLoadMs = 0; // sum of rate * cpu ms
+    let cpuLoadMs = 0;
     lockN = 0;
     let lockHoldWeighted = 0;
     let lockRate = 0;
@@ -181,18 +190,24 @@ export function solve(inp: SolveInput): Conditions {
       const availStmts = rel === 'legacy' ? n : 1;
       const inside = cfg.paymentFlow === 'inside-transaction';
       const failP = pay.failProb;
+      const memHit = CAL.traffic.catalogMemoryHit;
 
+      const txnInside = L(st.begin) + L(st.updateInventory) + lockE + pay.meanMs + L(st.insertOrder) + L(st.commit);
+      const txnShort = L(st.begin) + L(st.updateInventory) + L(st.commit);
+      const txn2 = L(st.begin) + L(st.updateOrder) + L(st.commit);
+      // Waiting for a PgBouncer server connection happens once per acquisition, with the pool connection held.
+      const pbAcq: Record<RouteId, number> = { products: 1, availability: 1, cart: 1, checkout: inside ? miss + 1 : miss + 1 + (1 - failP) };
       const hold: Record<RouteId, number> = {
         products: L(st.products),
         availability: availLat,
         cart: L(st.cartInsert),
-        checkout: inside
-          ? miss * availLat + L(st.begin) + L(st.updateInventory) + lockE + pay.meanMs + L(st.insertOrder) + L(st.commit)
-          : miss * availLat + L(st.begin) + L(st.updateInventory) + L(st.commit),
+        checkout: miss * availLat + (inside ? txnInside : txnShort),
       };
-      const connProb: Record<RouteId, number> = { products: (1 - CAL.traffic.catalogMemoryHit) * miss, availability: miss, cart: 1, checkout: 1 };
+      const pbHold: Record<RouteId, number> = { ...hold };
+      if (!inside) pbHold.checkout = hold.checkout + (1 - failP) * txn2;
+      const connProb: Record<RouteId, number> = { products: (1 - memHit) * miss, availability: miss, cart: 1, checkout: 1 };
       const cpuPerReq: Record<RouteId, number> = {
-        products: (1 - CAL.traffic.catalogMemoryHit) * miss * cpu.productsSelect,
+        products: (1 - memHit) * miss * cpu.productsSelect,
         availability: miss * availCpu,
         cart: cpu.cartInsert,
         checkout: miss * availCpu + cpu.begin + cpu.updateInventory + cpu.commit + (inside ? cpu.insertOrder : cpu.updateOrder + cpu.begin + cpu.commit),
@@ -203,29 +218,49 @@ export function solve(inp: SolveInput): Conditions {
         cart: 1,
         checkout: miss * availStmts + 4 + (inside ? 0 : 3),
       };
-      // Acquisitions of a pooled connection per second, and connection-seconds held.
       let acq = 0;
       let conn = 0;
       for (const r of ROUTES) {
         const a = rates[r] * connProb[r];
         acq += a;
-        conn += (a * hold[r]) / 1000;
+        conn += (a * (hold[r] + pbWait * pbAcq[r])) / 1000;
       }
       if (!inside) {
         const second = rates.checkout * (1 - failP);
         acq += second;
-        conn += (second * (L(st.begin) + L(st.updateOrder) + L(st.commit))) / 1000;
+        conn += (second * (txn2 + pbWait)) / 1000;
       }
       const holdMean = acq > 0 ? (conn / acq) * 1000 : L(st.products);
       const lockHoldMs = inside ? L(st.updateInventory) + pay.meanMs + L(st.insertOrder) + L(st.commit) : L(st.updateInventory) + L(st.commit);
 
       const pr = stationStep(pod.queues.pool, acq, holdMean, cfg.poolPerReplica, CAL.pool.acquireTimeoutMs, dtSec);
       nextPool.set(pod, pr);
-      next.set(pod, { hold, acq, conn, holdMean, cpuPerReq, stmtPerReq, connProb, lockHoldMs, failP });
-      wantedTotal += Math.min(cfg.poolPerReplica, Math.ceil(pr.busy * CAL.pool.idleFactor + CAL.pool.idleSlack));
+      next.set(pod, { hold, acq, conn, holdMean, cpuPerReq, stmtPerReq, connProb, pbAcq, pbHold, lockHoldMs, failP });
+      // Open server connections wanted: with PgBouncer the pooler owns them, so the app pools do not count.
+      if (!pbOn) wantedTotal += Math.min(cfg.poolPerReplica, Math.ceil(pr.busy * CAL.pool.idleFactor + CAL.pool.idleSlack));
     }
 
+    // PgBouncer load is known once the pools have admitted their share.
+    let pbBusyMs = 0;
+    pbLambda = 0;
+    for (const { pod, rates } of pods) {
+      const pr = nextPool.get(pod)!;
+      const e = next.get(pod)!;
+      const admitted = Math.max(0, 1 - pr.abandonFrac);
+      for (const r of ROUTES) {
+        const a = rates[r] * e.connProb[r] * admitted;
+        pbLambda += a * e.pbAcq[r];
+        pbBusyMs += a * e.pbHold[r];
+      }
+    }
+    if (pbOn) {
+      const meanHold = pbLambda > 0 ? pbBusyMs / pbLambda : 1;
+      pbRes = stationStep(rt.pb.queue, pbLambda, meanHold, pbServers, CAL.pgbouncer.queryWaitTimeoutMs, dtSec);
+      pbWait = 0.5 * pbWait + 0.5 * (pbRes.detWaitMs + pbRes.stochWaitMs);
+      wantedTotal = Math.min(pbServers, Math.ceil(pbRes.busy * CAL.pool.idleFactor + 2));
+    }
     scale = wantedTotal > clientCap ? clientCap / wantedTotal : 1;
+
     const nextReject = new Map<Pod, number>();
     for (const { pod, rates } of pods) {
       const pr = nextPool.get(pod)!;
@@ -233,7 +268,7 @@ export function solve(inp: SolveInput): Conditions {
       const util = Math.min(1, pr.busy / Math.max(1, pod.config.poolPerReplica));
       const rej = scale < 1 ? (1 - scale) * CAL.pool.rejectAggression * Math.max(util, 0.25) : 0;
       nextReject.set(pod, rej);
-      const admitted = Math.max(0, 1 - pr.abandonFrac - rej);
+      const admitted = Math.max(0, 1 - pr.abandonFrac - rej - (pbOn ? pbRes.abandonFrac : 0));
       for (const r of ROUTES) {
         const a = rates[r] * e.connProb[r] * admitted;
         dbCores += (a * e.cpuPerReq[r]) / 1000;
@@ -251,13 +286,11 @@ export function solve(inp: SolveInput): Conditions {
 
     const bg = CAL.db.backgroundCores + inp.extraDbCores;
     const usable = Math.max(1, cores - bg);
-    const meanCpuMs = stmtRate > 0 ? Math.max(0.05, (cpuLoadMs / stmtRate)) : 1;
+    const meanCpuMs = stmtRate > 0 ? Math.max(0.05, cpuLoadMs / stmtRate) : 1;
     dbRes = stationStep(rt.db.cpuQueue, stmtRate, meanCpuMs, usable, timeoutMs, dtSec);
-    // Total CPU utilisation including background load.
     const util = Math.min(1.5, (dbCores + bg) / cores);
     dbRes = { ...dbRes, rho: util };
-    const newWait = dbRes.detWaitMs + dbRes.stochWaitMs;
-    dbWait = 0.5 * dbWait + 0.5 * newWait;
+    dbWait = 0.5 * dbWait + 0.5 * (dbRes.detWaitMs + dbRes.stochWaitMs);
 
     lockHold = lockRate > 0 ? lockHoldWeighted / lockRate : 0;
     const classes = CAL.locks.skuClasses.map((c) => ({ share: c.share, q: c.share / c.skus }));
@@ -268,15 +301,17 @@ export function solve(inp: SolveInput): Conditions {
     }
     lockE = 0.5 * lockE + 0.5 * e;
   }
+  void evals;
 
   // Commit queue state and shared values for the next tick.
   rt.db.cpuQueue = dbRes.nextQueue;
   rt.db.waitMs = dbWait;
   rt.db.lockWaitMs = lockE;
   rt.db.cpuRho = dbRes.rho;
+  rt.pb.queue = pbOn ? pbRes.nextQueue : 0;
+  rt.pb.waitMs = pbOn ? pbWait : 0;
 
   const podConds: PodCond[] = pods.map(({ pod, rates }) => {
-    const e = evals.get(pod)!;
     const pr = poolRes.get(pod)!;
     const rej = reject.get(pod) ?? 0;
     pod.queues.pool = pr.nextQueue;
@@ -298,17 +333,16 @@ export function solve(inp: SolveInput): Conditions {
       breaker: { state: pod.breaker.state, probeFrac },
       admitted: Math.max(0, 1 - pr.abandonFrac - rej),
     };
-    void e;
   });
 
   const classes = CAL.locks.skuClasses.map((c) => ({ share: c.share, q: c.share / c.skus }));
-  void sakasegawa;
   return {
     pods: podConds,
     db: { detMs: dbRes.detWaitMs, stochMs: dbRes.stochWaitMs, abandon: dbRes.abandonFrac, rho: dbRes.rho, cores, timeoutMs, stmt: st, indexPresent: infra.indexPresent },
     locks: { classes, nActive: lockN, holdMs: lockHold },
     provider: { cond: provCond, address: PROVIDER_ADDRESS[inp.provider] },
     cache: { enabled: cacheOn, hit, redisMs: CAL.cache.redisMedianMs },
-    pg: { clientCap, wanted: wantedTotal, scale, saturated: scale < 1 },
+    pb: { enabled: pbOn, detMs: pbOn ? pbRes.detWaitMs : 0, stochMs: pbOn ? pbRes.stochWaitMs : 0, abandon: pbOn ? pbRes.abandonFrac : 0, maxWaitMs: CAL.pgbouncer.queryWaitTimeoutMs, busy: pbRes.busy, servers: pbServers, rho: pbRes.rho, lambda: pbLambda },
+    pg: { clientCap, wanted: wantedTotal, scale, saturated: scale < 1, downWindow: inp.pgDown },
   };
 }
