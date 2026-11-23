@@ -23,15 +23,14 @@ Loki index labels are exactly `service_name`, `service_namespace`, `deployment_e
 
 ## Release display names
 
-Players see version strings, never internal release IDs. The mapping lives in the controller and is not part of telemetry.
-
-**TODO — values not decided yet; placeholders only.**
+Players see version strings, never internal release IDs. The mapping lives in `server/sim/releases.ts` (and, in step 3, the controller); it is not part of telemetry. A version is a plain `service.version` value: it can only be told apart by its number.
 
 | Internal release ID | `service.version` shown to players |
 |---|---|
-| `legacy` | `TODO` |
-| `new-safe` | `TODO` |
-| `new-leaky` | `TODO` |
+| `legacy` | `2026.10.4` |
+| `legacy-patched` | `2026.10.5` |
+| `new-leaky` | `2026.11.2` |
+| `new-safe` | `2026.11.3` |
 
 ## Metric naming
 
