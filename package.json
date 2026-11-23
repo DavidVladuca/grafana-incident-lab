@@ -11,7 +11,7 @@
     "obs:down": "node server/scripts/obs.mjs down",
     "obs:reset": "node server/scripts/obs.mjs reset",
     "obs:logs": "node server/scripts/obs.mjs logs",
-    "obs:smoke": "node -e \"console.error('obs:smoke: not implemented yet'); process.exit(1)\""
+    "obs:smoke": "node server/scripts/smoke.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",
