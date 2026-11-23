@@ -37,6 +37,7 @@ Two-person team, no PRs. These rules are not optional:
 
 ## Plans
 - `docs/plans/step-1-observability.md` — Docker Compose stack (Grafana, Prometheus, Loki, Tempo, OTel Collector), telemetry conventions, work breakdown.
+- `docs/plans/step-2-synthetic-generator.md` — `telemetry-sim`: SystemState + Scenario → causal model → OTLP metrics, logs and traces; control API; telemetry catalogue; evidence tests.
 
 ## Conventions
 - Do not copy real brand assets or Grafana's official logo; `LabLogo` is a placeholder mark.
