@@ -189,7 +189,7 @@ This is the contract between producers (step 2 and step 5) and consumers (dashbo
 
 | Attribute | Example | Prometheus label | Loki index label | Notes |
 |---|---|---|---|---|
-| `service.name` | `checkout-api` | yes (`job`) | yes | The simulated service, never "synthetic-generator" |
+| `service.name` | `checkout-api` | yes (`job`, see note) | yes | The simulated service, never "synthetic-generator". **Prometheus sets `job` to `<service.namespace>/<service.name>`** (e.g. `wintergear/checkout-api`) when a namespace is present, so queries and dashboards filter on `job="wintergear/checkout-api"` (verified on Prometheus v3.16). |
 | `service.namespace` | `wintergear` | yes | yes | |
 | `service.version` | `2026.11.2` | yes | no | **Player-facing version string.** Internal release IDs (`new-leaky`, `legacy`) must never appear in telemetry; the mapping lives in the controller. |
 | `service.instance.id` | `checkout-api-1` | yes (`instance`) | no | Replica |

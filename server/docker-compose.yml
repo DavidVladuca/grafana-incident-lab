@@ -57,6 +57,20 @@ services:
     mem_limit: 1g
     networks: [lab-net]
 
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_VERSION}
+    profiles: [observability]
+    <<: *restart
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      - "127.0.0.1:${OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${COLLECTOR_HEALTH_PORT:-13133}:13133"
+    volumes:
+      - ./observability/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    mem_limit: 512m
+    networks: [lab-net]
+
 networks:
   lab-net:
     name: lab-net
