@@ -127,7 +127,7 @@ All ports bind to `127.0.0.1` so nothing is reachable from the network. Memory c
 **`grafana.ini`** (or the equivalent `GF_*` env vars in compose):
 
 - `[auth.anonymous] enabled = true`, `org_role = Viewer` — the player's access.
-- `[users] viewers_can_edit = true` — lets Viewers use Explore without being able to save dashboards. *(Verify this setting still exists in the Grafana version we pin; if not, the fallback is anonymous `Editor` with provisioned dashboards marked non-editable.)*
+- `[users] viewers_can_edit = true` — lets Viewers use Explore without being able to save dashboards. *(Verified on Grafana 13.3.1: the setting still works — anonymous users get `datasources:explore` and `datasources:query` but cannot create or save dashboards — but Grafana logs a deprecation warning ("upgrade viewers to editors"). If a future version removes it, the fallback is anonymous `Editor` with provisioned dashboards marked non-editable.)*
 - `[security] admin_user` / `admin_password` from `.env`; `allow_embedding = true` so the lab can show Grafana in an iframe if we choose to (see open decisions).
 - `[analytics] reporting_enabled = false`, `check_for_updates = false`; `[news] news_feed_enabled = false`.
 - Default home dashboard: none yet; set when the first incident dashboard exists.
@@ -142,7 +142,7 @@ All ports bind to `127.0.0.1` so nothing is reachable from the network. Memory c
 
 **`dashboards.yaml`** — two file providers:
 
-- `Internal` folder ← `dashboards/internal/` (stack health; later restricted to admins).
+- `Internal` folder ← `dashboards/internal/` (stack health; anonymous Viewers can currently still open it — folder permissions are not provisionable from files, so restricting it to admins is a later step).
 - `Incidents` folder ← `dashboards/incidents/` (empty now; per-incident dashboards land here in later steps). `allowUiUpdates: false` so players can't change them.
 
 **`stack-health.json`** — a small dashboard for us, not players: collector accepted/refused spans, metric points and log records; Prometheus, Loki and Tempo ingestion rates; and container up/down. When something looks wrong in a later step, this tells us whether the pipe or the producer is at fault.
