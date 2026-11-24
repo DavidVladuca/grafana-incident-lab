@@ -13,10 +13,9 @@ import type { DesignTree, TreeNode } from '../../src/sim/tree.ts';
 import { BACKFILL_MINUTES, type Timing } from './config.ts';
 import type { SimClient } from './sim-client.ts';
 
-export type Phase = 'diagnosing' | 'choosing' | 'settling' | 'holding' | 'verification' | 'recurrence' | 'finished' | 'error';
+import type { GameView, Phase, PlayerVerdict, Report } from '../../src/sim/api-types.ts';
 
-/** What the player is told about a submitted diagnosis. */
-export type PlayerVerdict = 'primary' | 'real-not-root' | 'wrong';
+export type { Phase, PlayerVerdict };
 const PLAYER_VERDICT: Record<Verdict, PlayerVerdict> = { primary: 'primary', 'true-secondary': 'real-not-root', wrong: 'wrong' };
 
 export class GameError extends Error {
@@ -227,35 +226,37 @@ export class Game {
   // ------------------------------------------------------------------ views (the only things the API returns)
 
   /** Everything a player may see while the game runs. No answer keys, health, tiers or design notes. */
-  view() {
+  view(): GameView {
     const s = this.session;
-    if (!s) return { running: false as const, phase: null, runId: null };
+    if (!s) return { running: false, phase: null, runId: null };
     const node = this.node(s.nodeId);
     const log = this.log(s);
-    const inIncident = s.phase === 'diagnosing' || s.phase === 'choosing';
-    const event = this.tree.events[s.incident - 1];
     return {
-      running: true as const,
+      running: true,
       gameId: s.id,
       runId: s.runId,
       phase: s.phase,
       phaseEndsAt: s.phaseEndsAtMs === null ? null : new Date(s.phaseEndsAtMs).toISOString(),
       error: s.error,
-      incident: { number: s.incident, name: event?.name ?? `Incident ${s.incident}` },
-      symptoms: inIncident ? node.symptoms : null,
+      incident: { number: s.incident },
       catalog: this.tree.designMeta.diagnosisCatalog,
       diagnosis: { attempts: log.record.attempts, solved: log.record.solved, feedback: log.feedback.map((f) => ({ ...f })) },
       choices: s.phase === 'choosing' ? node.choices.map((c, i) => ({ id: `c${i + 1}`, title: c.title })) : null,
-      report: s.phase === 'finished' ? { available: true } : null,
+      report: s.phase === 'finished' ? { available: true as const } : null,
     };
   }
 
+  /** The runId of the running game, or null. */
+  runId(): string | null {
+    return this.session?.runId ?? null;
+  }
+
   /** The final report. Only available when the game is over; this is where the answers and the health tier appear. */
-  report() {
+  report(): Report {
     const s = this.current();
     if (s.phase !== 'finished') throw new GameError(409, 'the report is available when the game is over');
     const result = score(s.state);
-    const issue = (i: Issue) => ({ id: i.id, label: i.label, severity: SEVERITY_NAMES[i.severity] });
+    const issue = (i: Issue): Report['verification'][number] => ({ id: i.id, label: i.label, severity: SEVERITY_NAMES[i.severity] });
     return {
       gameId: s.id,
       runId: s.runId,

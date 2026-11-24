@@ -126,6 +126,7 @@ services:
     command: ["node", "/app/server/controller/main.ts"]
     environment:
       SIM_URL: http://telemetry-sim:4400
+      PROMETHEUS_URL: http://prometheus:9090
       CONTROLLER_BIND: 0.0.0.0
       CONTROLLER_PORT: "4500"
       CONTROLLER_TIME_SCALE: ${CONTROLLER_TIME_SCALE:-1}

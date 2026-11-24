@@ -118,7 +118,8 @@ All timing lives in `server/controller/config.ts`. `CONTROLLER_TIME_SCALE` (in `
 |---|---|---|
 | `GET` | `/health` | `200` when the controller is up and the simulator is reachable |
 | `POST` | `/game/start` | `{ seed? }` starts a new game (replacing any running one) and returns the game view |
-| `GET` | `/game` | `{ running, gameId, runId, phase, phaseEndsAt, incident, symptoms, catalog, diagnosis, choices, report }`; `runId` is the current `lab.run_id` for dashboards |
+| `GET` | `/game` | `{ running, gameId, runId, phase, phaseEndsAt, incident: { number }, catalog, diagnosis, choices, report }` (no symptoms or incident names: the lab shows a brief per incident); `runId` is the current `lab.run_id` for dashboards |
+| `GET` | `/game/customer` | what customers experience right now for the current run (per route: request rate, 2xx/5xx/429 shares, p50/p95; orders per minute; payment failure share), read from Prometheus and cached for 5 s. `{ running: false }` without a game; `502` if Prometheus is unreachable (`PROMETHEUS_URL`, default `http://127.0.0.1:9090`) |
 | `POST` | `/game/diagnosis` | `{ diagnosis }` (a catalog name) → `{ verdict: primary | real-not-root | wrong, message, solved, game }`; retries are unlimited |
 | `POST` | `/game/action` | `{ choice: "c1".."c4" }`; `409` until the root cause is found |
 | `GET` | `/game/report` | `409` until `phase` is `finished`; then the health tier, V and R issues, per-incident diagnosis stats and the revealed answers |

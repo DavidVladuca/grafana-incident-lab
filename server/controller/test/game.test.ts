@@ -227,14 +227,17 @@ describe('no spoilers before the game reveals them', () => {
     snap();
     const text = seen.join('\n');
 
-    const secrets = Object.values(tree.nodes).flatMap((n) => [n.rootCause, n.secondary, n.evidence, n.notes, n.outcome, ...n.choices.flatMap((c) => [c.immediate, c.later, c.notes])]).filter((t) => t.length > 12);
+    // Every text field of every node and choice, and of the events: none may reach a player before the report.
+    const nodeTexts = Object.values(tree.nodes).flatMap((n) => [n.symptoms, n.scenario, n.evidence, n.rootCause, n.secondary, n.notes, n.outcome, ...n.choices.flatMap((c) => [c.immediate, c.later, c.notes])]);
+    const eventTexts = tree.events.flatMap((e) => [e.name, e.trigger, e.objective]);
+    const secrets = [...nodeTexts, ...eventTexts].filter((t) => t.length > 12);
+    expect(secrets.length).toBeGreaterThan(300);
     for (const t of secrets) expect(text.includes(t), `leaked: ${t.slice(0, 60)}`).toBe(false);
     for (const word of ['"immediate"', '"later"', '"notes"', '"evidence"', '"rootCause"', '"secondary"', '"health"', '"tier"', '"answer', '"target"', 'Resilient', 'Outage', 'Degraded', 'Stable with debt', 'n-root', 'n-A', 'trigger']) {
       expect(text.includes(word), `leaked word ${word}`).toBe(false);
     }
-    // The player-visible description is the customer-facing one.
-    expect(text).toContain(tree.nodes['n-root']!.symptoms);
-    expect(text).toContain(tree.events[0]!.name);
+    expect(text).not.toContain('"symptoms"');
+    expect(text).not.toContain('"scenario"');
   });
 });
 

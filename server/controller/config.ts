@@ -32,6 +32,7 @@ export interface ControllerConfig {
   port: number;
   bind: string;
   simUrl: string;
+  prometheusUrl: string;
   treePath: string;
   timeScale: number;
   timing: Timing;
@@ -53,6 +54,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: Number(env.CONTROLLER_PORT ?? 4500),
     bind: env.CONTROLLER_BIND ?? '127.0.0.1',
     simUrl: (env.SIM_URL ?? 'http://127.0.0.1:4400').replace(/\/+$/, ''),
+    prometheusUrl: (env.PROMETHEUS_URL ?? 'http://127.0.0.1:9090').replace(/\/+$/, ''),
     treePath: env.TREE_PATH ?? fileURLToPath(new URL('../../grafana_incident_tree_v2.json', import.meta.url)),
     timeScale,
     timing: scaleTiming(BASE_TIMING, timeScale),

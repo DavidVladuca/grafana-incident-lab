@@ -91,8 +91,7 @@ switch (cmd) {
         await sleep(1000);
       }
       const g = (await call('GET', '/game')).json;
-      say(`incident ${g.incident.number}: ${g.incident.name}`);
-      say(`symptoms: ${g.symptoms}`);
+      say(`incident ${g.incident.number}`);
       say(`run ${g.runId}`);
       if (noise) {
         for (const wrong of ['Redis outage', i === 0 ? 'Replica churn / restart loop' : 'Unbounded DB pool wait']) {

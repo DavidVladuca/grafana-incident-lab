@@ -4,6 +4,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Game, GameError } from './game.ts';
 import type { SimClient } from './sim-client.ts';
+import type { CustomerResponse } from '../../src/sim/api-types.ts';
+import type { CustomerViewCache } from './customer.ts';
 
 const ALLOWED_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
 
@@ -33,7 +35,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-export function createApi(game: Game, sim: SimClient): Server {
+export function createApi(game: Game, sim: SimClient, customer?: CustomerViewCache): Server {
   return createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin && ALLOWED_ORIGINS.has(origin)) {
@@ -53,6 +55,15 @@ export function createApi(game: Game, sim: SimClient): Server {
         return send(res, simOk ? 200 : 503, { status: simOk ? 'ok' : 'simulator-unreachable' });
       }
       if (req.method === 'GET' && path === '/game') return send(res, 200, game.view());
+      if (req.method === 'GET' && path === '/game/customer') {
+        const runId = game.runId();
+        if (!runId || !customer) return send(res, 200, { running: false } satisfies CustomerResponse);
+        try {
+          return send(res, 200, { running: true, ...(await customer.get(runId)) } satisfies CustomerResponse);
+        } catch (e) {
+          throw new GameError(502, (e as Error).message);
+        }
+      }
       if (req.method === 'POST' && path === '/game/start') {
         const body = await readBody(req);
         const seed = body.seed;
