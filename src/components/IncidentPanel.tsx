@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { ArrowUpRight, Clock3, SquareArrowUpRight, Star, UserRound } from 'lucide-react';
-import type { Incident, Review } from '../data/incidents';
+import type { Brief } from '../data/briefs';
+import type { Review } from '../game/reviews';
 import { LabLogo } from './LabLogo';
 
 function Stars({ rating }: { rating: number }) {
@@ -21,7 +23,13 @@ function Stars({ rating }: { rating: number }) {
   );
 }
 
-function ReviewItem({ review }: { review: Review }) {
+/** "just now", "3 min ago" */
+export function ago(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 1 ? 'just now' : `${minutes} min ago`;
+}
+
+function ReviewItem({ review, now }: { review: Review; now: number }) {
   return (
     <li className="review">
       <span className="review__avatar" style={{ background: review.color }}>
@@ -30,7 +38,7 @@ function ReviewItem({ review }: { review: Review }) {
       <div>
         <div className="review__top">
           <Stars rating={review.rating} />
-          <span className="review__time">{review.minutesAgo} min ago</span>
+          <span className="review__time">{ago(now - review.createdAt)}</span>
         </div>
         <p className="review__text">{review.text}</p>
       </div>
@@ -38,13 +46,27 @@ function ReviewItem({ review }: { review: Review }) {
   );
 }
 
-export function IncidentPanel({ incident }: { incident: Incident }) {
+interface IncidentPanelProps {
+  brief: Brief;
+  reviews: Review[];
+  /** When this browser first saw the incident (ms since epoch). */
+  since: number | null;
+  onOpenGrafana: () => void;
+}
+
+export function IncidentPanel({ brief, reviews, since, onOpenGrafana }: IncidentPanelProps) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(t);
+  }, []);
+
   return (
     <aside className="incident">
       <h1 className="incident__title">
-        Incident {incident.number} — {incident.title}
+        Incident {brief.number} — {brief.title}
       </h1>
-      <p className="incident__summary">{incident.summary}</p>
+      <p className="incident__summary">{brief.summary}</p>
 
       <div className="incident__divider incident__divider--top" />
 
@@ -53,20 +75,20 @@ export function IncidentPanel({ incident }: { incident: Incident }) {
           <SquareArrowUpRight className="meta__icon" size={17} strokeWidth={1.6} />
           <span className="meta__label">Impact</span>
         </dt>
-        <dd>{incident.impact}</dd>
+        <dd>{brief.impact}</dd>
         <dt>
           <Clock3 className="meta__icon" size={17} strokeWidth={1.6} />
           <span className="meta__label">Reported</span>
         </dt>
-        <dd>{incident.reported}</dd>
+        <dd>{since === null ? '—' : ago(now - since)}</dd>
         <dt>
           <UserRound className="meta__icon" size={17} strokeWidth={1.6} />
           <span className="meta__label">Affects</span>
         </dt>
-        <dd>{incident.affects}</dd>
+        <dd>{brief.affects}</dd>
       </dl>
 
-      <button className="grafana-btn">
+      <button className="grafana-btn" onClick={onOpenGrafana}>
         <LabLogo size={18} className="grafana-btn__logo" />
         <span className="grafana-btn__label">Open Grafana</span>
         <ArrowUpRight size={20} strokeWidth={2} />
@@ -76,11 +98,15 @@ export function IncidentPanel({ incident }: { incident: Incident }) {
 
       <section className="reviews">
         <h2 className="reviews__title">User reviews</h2>
-        <ul className="reviews__list">
-          {incident.reviews.map((review) => (
-            <ReviewItem key={review.id} review={review} />
-          ))}
-        </ul>
+        {reviews.length === 0 ? (
+          <p className="reviews__empty">No new reviews yet. They appear as customers use the shop.</p>
+        ) : (
+          <ul className="reviews__list">
+            {reviews.map((review) => (
+              <ReviewItem key={review.id} review={review} now={now} />
+            ))}
+          </ul>
+        )}
       </section>
     </aside>
   );

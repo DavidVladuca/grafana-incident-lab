@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && tsc -p server/sim/tsconfig.json && tsc -p server/controller/tsconfig.json && vite build",
+    "build": "tsc -b && tsc -p server/sim/tsconfig.json && tsc -p server/controller/tsconfig.json && tsc -p test/lab/tsconfig.json && vite build",
     "preview": "vite preview",
     "obs:up": "node server/scripts/obs.mjs up",
     "obs:down": "node server/scripts/obs.mjs down",

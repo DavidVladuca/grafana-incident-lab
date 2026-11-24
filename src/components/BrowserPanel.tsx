@@ -16,8 +16,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { Incident, ProblemNode } from '../data/incidents';
-import { ReportIssue } from './ReportIssue';
+import { ReportIssue, type ReportIssueProps } from './ReportIssue';
 
 // Shop tabs host the fake shop (shop.html) in an iframe. The shop reports its hash
 // route + title via postMessage so the URL bar and tab title follow along.
@@ -98,21 +97,13 @@ function parseAddress(input: string): string | null {
 }
 
 interface BrowserPanelProps {
-  incident: Incident;
-  problems: ProblemNode[];
+  /** Props of the "Report issue" page (the current incident and its diagnosis state). */
+  report: ReportIssueProps;
   /** Changes every time "Report issue" is pressed: opens (or focuses) the report tab. */
   reportRequest: number;
-  reportedProblemId: string | null;
-  onSubmitReport: (problemId: string) => void;
 }
 
-export function BrowserPanel({
-  incident,
-  problems,
-  reportRequest,
-  reportedProblemId,
-  onSubmitReport,
-}: BrowserPanelProps) {
+export function BrowserPanel({ report, reportRequest }: BrowserPanelProps) {
   const [tabs, setTabs] = useState<BrowserTab[]>(initialTabs);
   const [activeId, setActiveId] = useState<number | null>(1);
   const nextId = useRef(initialTabs.length + 1);
@@ -147,7 +138,7 @@ export function BrowserPanel({
       setActiveId(existing.id);
       return;
     }
-    const tab = labTab(nextId.current++, 'report', 'Report issue', `https://incidents.wintergear.com/report/${incident.id}`);
+    const tab = labTab(nextId.current++, 'report', 'Report issue', `https://oncall.wintergear.com/report/incident-${report.incidentNumber}`);
     setTabs((prev) => [...prev, tab]);
     setActiveId(tab.id);
     // Only react to new requests, not to tab changes.
@@ -383,12 +374,7 @@ export function BrowserPanel({
               ),
           )}
           {activeTab?.kind === 'report' ? (
-            <ReportIssue
-              incident={incident}
-              problems={problems}
-              submittedId={reportedProblemId}
-              onSubmit={onSubmitReport}
-            />
+            <ReportIssue {...report} />
           ) : (
             !isShop && (
               <div className="viewport__blank">
