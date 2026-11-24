@@ -178,6 +178,8 @@ Contradictions found in `grafana_incident_tree_v2.json`. The JSON is a shared co
 1. **`n-DDC` omits the rolling-restart issue.** Its final state has `restartEveryMin = 5` (a cron schedule persists per the design rules, and the leak patch does not remove it), but its V and R lists do not mention "5-minute rolling restarts" while the three other leaves with that schedule (`n-DDA`, `n-DDB`, `n-DDD`) do. The tier (Outage) is unaffected. Affects only the issue-list cross-check.
 2. **`n-B` root cause wording does not match the catalog.** The text says "Legacy N+1 availability query in the rolled-back release"; the catalog entry is "Legacy N+1 query execution". The recognizer matches on the N+1 phrase; the wording difference is recorded here.
 
+**No contradiction was found in the states or the health tiers.** All 64 paths reproduce `designMeta.states` step by step (from the design parent and replayed from `INITIAL_STATE`) and all 64 leaves score to their health, so `KNOWN_FAILURES` in the path test is empty. The two issues above concern only the text of the issue lists and the catalog wording. Both are recorded as known cases in the tests (`n-DDC` in `scoring.test.ts`; the `n-B` wording in `diagnosis.test.ts`).
+
 *(More are added here as the tests find them.)*
 
 ## Risks
