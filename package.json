@@ -24,6 +24,7 @@
     "game:down": "node server/scripts/game.mjs down",
     "game:dev": "node --watch server/controller/main.ts",
     "game:play": "node server/scripts/game.mjs play",
+    "dashboards:build": "node server/scripts/build-player-dashboards.mjs",
     "test": "vitest run"
   },
   "dependencies": {

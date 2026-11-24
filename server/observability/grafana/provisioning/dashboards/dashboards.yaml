@@ -9,10 +9,10 @@ providers:
     options:
       path: /var/lib/grafana/dashboards/internal
 
-  - name: Incidents
-    folder: Incidents
+  - name: WinterGear
+    folder: WinterGear
     type: file
     disableDeletion: true
     allowUiUpdates: false
     options:
-      path: /var/lib/grafana/dashboards/incidents
+      path: /var/lib/grafana/dashboards/wintergear
