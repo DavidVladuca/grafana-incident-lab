@@ -118,7 +118,9 @@ export function BrowserPanel({ report, reportRequest }: BrowserPanelProps) {
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
   const isShop = activeTab?.kind === 'shop';
-  const activeAddress = activeTab ? tabAddress(activeTab) : '';
+  // The report page's address follows the incident.
+  const reportUrl = `https://oncall.wintergear.com/report/incident-${report.incidentNumber}`;
+  const activeAddress = activeTab ? (activeTab.kind === 'report' ? reportUrl : tabAddress(activeTab)) : '';
 
   const updateTab = (id: number, update: (t: BrowserTab) => BrowserTab) =>
     setTabs((prev) => prev.map((t) => (t.id === id ? update(t) : t)));

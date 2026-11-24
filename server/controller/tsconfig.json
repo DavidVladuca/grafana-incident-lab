@@ -16,6 +16,5 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["./**/*.ts"],
-  "exclude": ["../../src/sim/state.ts"]
+  "include": ["./**/*.ts"]
 }

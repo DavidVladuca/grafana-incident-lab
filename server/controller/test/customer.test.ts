@@ -24,6 +24,7 @@ function fakeProm(opts: { checkout5xx?: number; empty?: boolean } = {}): { prom:
     }
     if (q.startsWith('histogram_quantile(0.5')) return [{ labels: { http_route: '/api/checkout' }, value: 0.12 }, { labels: { http_route: '/api/products' }, value: 0.03 }];
     if (q.startsWith('histogram_quantile(0.95')) return [{ labels: { http_route: '/api/checkout' }, value: 0.9 }, { labels: { http_route: '/api/products' }, value: Number.NaN }];
+    if (q.startsWith('histogram_quantile(0.99')) return [{ labels: { http_route: '/api/checkout' }, value: 1.4 }];
     if (q.includes('shop_orders_placed_total')) return [{ labels: {}, value: 14.5 }];
     if (q.includes('outcome=~')) return [{ labels: {}, value: 0.25 }];
     if (q.startsWith('max(timestamp')) return [{ labels: {}, value: 1_800_000_000 }];
@@ -41,9 +42,9 @@ describe('customer view', () => {
     expect(view.routes.map((r) => r.route)).toEqual([...SHOP_ROUTES]);
     const checkout = view.routes.find((r) => r.route === '/api/checkout')!;
     // 4 req/s in total: 2 ok, 1 server error, 1 throttled.
-    expect(checkout).toMatchObject({ requestsPerSec: 4, successRatio: 0.5, serverErrorRatio: 0.25, throttledRatio: 0.25, p50Ms: 120, p95Ms: 900 });
+    expect(checkout).toMatchObject({ requestsPerSec: 4, successRatio: 0.5, serverErrorRatio: 0.25, throttledRatio: 0.25, p50Ms: 120, p95Ms: 900, p99Ms: 1400 });
     const products = view.routes.find((r) => r.route === '/api/products')!;
-    expect(products).toMatchObject({ successRatio: 1, serverErrorRatio: 0, p50Ms: 30, p95Ms: 0 }); // NaN quantile → 0
+    expect(products).toMatchObject({ successRatio: 1, serverErrorRatio: 0, p50Ms: 30, p95Ms: 0, p99Ms: 0 }); // NaN quantile → 0
     expect(view.ordersPerMin).toBe(14.5);
     expect(view.paymentFailureRatio).toBe(0.25);
     for (const q of queries) expect(q, q).toContain('lab_run_id="r-20261124-120000"');

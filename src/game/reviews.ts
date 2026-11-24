@@ -5,7 +5,7 @@
 
 import type { CustomerView, RouteExperience } from '../sim/api-types';
 
-export type SymptomKind = 'checkout-errors' | 'slow-checkout' | 'throttled' | 'slow-pages' | 'page-errors' | 'payment-failed' | 'double-charge';
+export type SymptomKind = 'checkout-errors' | 'slow-checkout' | 'sluggish-checkout' | 'sluggish-pages' | 'throttled' | 'slow-pages' | 'page-errors' | 'payment-failed' | 'double-charge';
 export type ReviewKind = SymptomKind | 'recovered' | 'happy';
 
 export interface Review {
@@ -20,8 +20,15 @@ export interface Review {
   kind: ReviewKind;
 }
 
-/** Thresholds from the plan: checkout 5xx > 2%, checkout p95 > 3 s, 429 > 1%. */
+/**
+ * Thresholds from the plan (checkout 5xx > 2%, checkout p95 > 3 s, 429 > 1%) for the severe complaints, plus lower ones
+ * for the mild "sluggish" complaints. Calibrated on real runs: a healthy shop has checkout p99 ≈ 0.4 s and page p95
+ * under 0.1 s; short stalls (a pod restarting) push checkout p99 to about 1 s and page p95 to about 0.4 s, which is
+ * what customers notice in the early incident, long before the errors and multi-second waits of the severe ones.
+ */
 export const THRESHOLDS = {
+  sluggishCheckoutP99Ms: 800,
+  sluggishPageP95Ms: 250,
   checkoutErrorRatio: 0.02,
   checkoutP95Ms: 3000,
   throttledRatio: 0.01,
@@ -59,6 +66,14 @@ export const TEMPLATES: Record<ReviewKind, { ratings: number[]; texts: string[] 
       'Keep getting "try again later" at checkout.',
       'Blocked with a too-many-requests message. I only tried twice!',
     ],
+  },
+  'sluggish-checkout': {
+    ratings: [3, 3, 4, 2],
+    texts: ['Checkout hung for a few seconds before it went through.', 'Took a while to place my order today, but it worked.', 'My order went through, but the last step was slow.'],
+  },
+  'sluggish-pages': {
+    ratings: [3, 3, 2],
+    texts: ['Pages hung for a moment, then loaded.', 'The site felt laggy for a minute.', 'Search was slow for a bit but works now.'],
   },
   'slow-pages': {
     ratings: [2, 2, 3],
@@ -126,11 +141,13 @@ export function detectSymptoms(view: CustomerView): Symptom[] {
   if (checkout && checkout.requestsPerSec > 0) {
     if (checkout.serverErrorRatio > THRESHOLDS.checkoutErrorRatio) add('checkout-errors', 0.25 + checkout.serverErrorRatio * 1.5);
     if (checkout.p95Ms > THRESHOLDS.checkoutP95Ms) add('slow-checkout', 0.25 + (checkout.p95Ms - THRESHOLDS.checkoutP95Ms) / 6000);
+    else if (checkout.p99Ms > THRESHOLDS.sluggishCheckoutP99Ms) add('sluggish-checkout', 0.1 + (checkout.p99Ms - THRESHOLDS.sluggishCheckoutP99Ms) / 4000);
   }
   const throttled = Math.max(0, ...view.routes.map((r) => r.throttledRatio));
   if (throttled > THRESHOLDS.throttledRatio) add('throttled', 0.25 + throttled * 1.5);
   const slowest = Math.max(0, ...pages.filter((p) => p.requestsPerSec > 0).map((p) => p.p95Ms));
   if (slowest > THRESHOLDS.pageP95Ms) add('slow-pages', 0.25 + (slowest - THRESHOLDS.pageP95Ms) / 6000);
+  else if (slowest > THRESHOLDS.sluggishPageP95Ms) add('sluggish-pages', 0.1 + (slowest - THRESHOLDS.sluggishPageP95Ms) / 3000);
   const pageErrors = Math.max(0, ...pages.map((p) => p.serverErrorRatio));
   if (pageErrors > THRESHOLDS.pageErrorRatio) add('page-errors', 0.25 + pageErrors * 1.5);
   if (view.paymentFailureRatio > THRESHOLDS.paymentFailureRatio) add('payment-failed', 0.25 + view.paymentFailureRatio * 1.5);

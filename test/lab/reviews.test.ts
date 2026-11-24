@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SHOP_ROUTES, type CustomerView, type RouteExperience } from '../../src/sim/api-types';
 import { TEMPLATES, THRESHOLDS, detectSymptoms, newReviews, type ReviewContext, type SymptomKind } from '../../src/game/reviews';
 
-const healthyRoute = (route: string): RouteExperience => ({ route, requestsPerSec: 20, successRatio: 1, serverErrorRatio: 0, throttledRatio: 0, p50Ms: 20, p95Ms: 80 });
+const healthyRoute = (route: string): RouteExperience => ({ route, requestsPerSec: 20, successRatio: 1, serverErrorRatio: 0, throttledRatio: 0, p50Ms: 20, p95Ms: 80, p99Ms: 120 });
 
 function view(patch: { checkout?: Partial<RouteExperience>; products?: Partial<RouteExperience>; payment?: number } = {}): CustomerView {
   return {
@@ -39,6 +39,14 @@ describe('symptoms follow the thresholds', () => {
   it('429 above 1% on any route → throttled', () => {
     expect(kinds(view({ checkout: { throttledRatio: 0.05 } }))).toContain('throttled');
     expect(kinds(view({ products: { throttledRatio: 0.05 } }))).toContain('throttled');
+  });
+
+  it('short stalls (a restarting pod) give mild complaints, not the severe ones', () => {
+    expect(kinds(view({ checkout: { p95Ms: 700, p99Ms: 1000 } }))).toEqual(['sluggish-checkout']);
+    expect(kinds(view({ products: { p95Ms: 400 } }))).toEqual(['sluggish-pages']);
+    expect(kinds(view({ checkout: { p95Ms: 400, p99Ms: 700 }, products: { p95Ms: 200 } }))).toEqual([]);
+    // severe wins over mild
+    expect(kinds(view({ checkout: { p95Ms: 3500, p99Ms: 5000 } }))).toEqual(['slow-checkout']);
   });
 
   it('slow or failing pages, and payment failures', () => {
@@ -121,7 +129,7 @@ describe('reviews', () => {
   });
 
   it('every template kind used by a symptom exists', () => {
-    const symptomKinds: SymptomKind[] = ['checkout-errors', 'slow-checkout', 'throttled', 'slow-pages', 'page-errors', 'payment-failed', 'double-charge'];
+    const symptomKinds: SymptomKind[] = ['checkout-errors', 'slow-checkout', 'sluggish-checkout', 'sluggish-pages', 'throttled', 'slow-pages', 'page-errors', 'payment-failed', 'double-charge'];
     for (const k of symptomKinds) expect(TEMPLATES[k].texts.length).toBeGreaterThan(1);
   });
 });

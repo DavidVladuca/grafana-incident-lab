@@ -104,6 +104,7 @@ export interface RouteExperience {
   throttledRatio: number;
   p50Ms: number;
   p95Ms: number;
+  p99Ms: number;
 }
 
 export interface CustomerView {

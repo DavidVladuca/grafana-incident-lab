@@ -40,10 +40,11 @@ export async function readCustomerView(prom: PromQuery, runIdRaw: string, now: (
   const run = safeRunId(runIdRaw);
   const sel = `lab_run_id="${run}"`;
   const dur = 'http_server_request_duration_seconds';
-  const [byStatus, p50, p95, orders, payments, newest] = await Promise.all([
+  const [byStatus, p50, p95, p99, orders, payments, newest] = await Promise.all([
     prom(`sum by (http_route, http_response_status_code) (rate(${dur}_count{${sel}}[${WINDOW}]))`),
     prom(`histogram_quantile(0.5, sum by (le, http_route) (rate(${dur}_bucket{${sel}}[${WINDOW}])))`),
     prom(`histogram_quantile(0.95, sum by (le, http_route) (rate(${dur}_bucket{${sel}}[${WINDOW}])))`),
+    prom(`histogram_quantile(0.99, sum by (le, http_route) (rate(${dur}_bucket{${sel}}[${WINDOW}])))`),
     prom(`sum(rate(shop_orders_placed_total{${sel}}[${WINDOW}])) * 60`),
     prom(`sum(rate(shop_payment_attempts_total{${sel}, outcome=~"failed|timeout"}[${WINDOW}])) / sum(rate(shop_payment_attempts_total{${sel}}[${WINDOW}]))`),
     prom(`max(timestamp(${dur}_count{${sel}}))`),
@@ -72,6 +73,7 @@ export async function readCustomerView(prom: PromQuery, runIdRaw: string, now: (
       throttledRatio: total > 0 ? round(throttled / total, 4) : 0,
       p50Ms: Math.round(q(p50)),
       p95Ms: Math.round(q(p95)),
+      p99Ms: Math.round(q(p99)),
     };
   });
 
