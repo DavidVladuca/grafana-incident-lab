@@ -1,6 +1,6 @@
 name: incidentlab
 
-# Services are grouped in profiles: observability (step 1), sim (step 2), app (step 5).
+# Services are grouped in profiles: observability (step 1), sim (step 2), game (step 3), app (step 5).
 # Everything joins lab-net and sends OTLP to otel-collector:4317.
 
 x-restart: &restart
@@ -112,6 +112,33 @@ services:
     mem_limit: 256m
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4400/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [lab-net]
+
+  # Step 3: the game controller. Start with `npm run game:up` (after obs:up and sim:up). One game at a time.
+  game-controller:
+    image: node:${SIM_NODE_VERSION}
+    profiles: [game]
+    <<: *restart
+    working_dir: /app
+    command: ["node", "/app/server/controller/main.ts"]
+    environment:
+      SIM_URL: http://telemetry-sim:4400
+      CONTROLLER_BIND: 0.0.0.0
+      CONTROLLER_PORT: "4500"
+      CONTROLLER_TIME_SCALE: ${CONTROLLER_TIME_SCALE:-1}
+      TREE_PATH: /app/grafana_incident_tree_v2.json
+    ports:
+      - "127.0.0.1:${CONTROLLER_PORT:-4500}:4500"
+    volumes:
+      - ./controller:/app/server/controller:ro
+      - ../src/sim:/app/src/sim:ro
+      - ../grafana_incident_tree_v2.json:/app/grafana_incident_tree_v2.json:ro
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4500/health"]
       interval: 5s
       timeout: 3s
       retries: 20

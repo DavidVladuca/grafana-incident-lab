@@ -402,6 +402,7 @@ Found while building and verifying; the sections above were corrected where they
 - **Rate-limited requests (429) are turned away before the handler runs**, so they retain nothing and do not load the pool.
 - **Extra files:** `runner.ts`, `api.ts`, `engine.ts`, `model/stations.ts`, `emit/types.ts`, `emit/registry.ts`, `emit/sidecars.ts`, `server/scripts/build-simulator-dashboard.mjs` (see *Repository layout*). Vitest is pinned to 3.2.x because Vitest 5 needs Vite 6.4+ and the lab stays on Vite 5; TypeScript is 5.9 (`erasableSyntaxOnly` needs 5.8+).
 - **Calibration targets as measured** (`npm test`): healthy baseline checkout p95 about 0.30 s and 5xx rate about 0.01%; first OOMKilled 5.1 minutes after the deploy at 512 MiB and about 29 minutes at 2 GiB; Incident 3 provider tail 4–6 s; checkout about 100 req/s at ×5. Per-tick CPU of the generator at ×5 is about 3% of one core (virtual time runs about 30 times faster than real time).
+- **`GET /state` has `settled` and `settledAt`** (added in step 3 for the game controller): `settled` is true once the longest planned transition of the last applied state is over. It is time-based, not a pod-readiness check.
 - **Not modelled:** DNS, TLS, node-level resources, autoscaling, and any state the design does not name. `GET /state`'s `runtime` section is a debugging aid, not a contract.
 
 ## Risks

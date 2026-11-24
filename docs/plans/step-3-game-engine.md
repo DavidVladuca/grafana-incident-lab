@@ -6,14 +6,16 @@ Step 3 does **not** include the lab UI (`src/App.tsx`, `src/components/`, `src/d
 
 ## Definition of done
 
-- [ ] Every distinct action in the tree has an `ActionId`, a player-facing title, and a pure `applyAction(state, actionId)`; a table maps every choice title in the tree to an `ActionId`, and the plan lists each merge of two titles (see *Action mapping*).
-- [ ] Pure diagnosis functions classify a submission as primary / true-but-not-primary / wrong from the node's `rootCause` and `secondary`, record attempts, first-try success and true secondaries found, and handle the Incident 2 tie after action D. Every cause in every answer key resolves to an entry in `designMeta.diagnosisCatalog`, and every primary is a `cause` in `diagnosisKinds`.
-- [ ] A pure `score(state)` returns the residual issues with severities for the verification run (V) and the recurrence run (R) and the health tier from `designMeta.scoringEngine`. It reads only `SystemState`.
-- [ ] The 64-path test passes: all 64 root-to-leaf paths, every step reproduces `designMeta.states` for the child (normalized), every leaf's health matches `score()`. Contradictions in the design data are listed under *Design issues* and marked as known failures, never patched.
-- [ ] `src/sim/` stays free of Node APIs (the root `tsc -b` compiles it with the DOM lib and no Node types).
-- [ ] `game-controller` runs in Compose profile `game` on `lab-net`, port `127.0.0.1:4500`; one game at a time; all timing values live in one config file.
-- [ ] A full game played through the controller API against the running stack ends in a final report, along the path that ends Resilient; the API never returns `immediate`, `later`, `notes`, health or answer keys before they are revealed.
-- [ ] `npm run build`, `npm test`, `npm run obs:smoke` and `npm run sim:smoke` pass.
+- [x] Every distinct action in the tree has an `ActionId`, a player-facing title, and a pure `applyAction(state, actionId)`; a table maps every choice title in the tree to an `ActionId`, and the plan lists each merge of two titles (see *Action mapping*).
+- [x] Pure diagnosis functions classify a submission as primary / true-but-not-primary / wrong from the node's `rootCause` and `secondary`, record attempts, first-try success and true secondaries found, and handle the Incident 2 tie after action D. Every cause in every answer key resolves to an entry in `designMeta.diagnosisCatalog`, and every primary is a `cause` in `diagnosisKinds`.
+- [x] A pure `score(state)` returns the residual issues with severities for the verification run (V) and the recurrence run (R) and the health tier from `designMeta.scoringEngine`. It reads only `SystemState`.
+- [x] The 64-path test passes: all 64 root-to-leaf paths, every step reproduces `designMeta.states` for the child (normalized), every leaf's health matches `score()`. Contradictions in the design data are listed under *Design issues* and marked as known failures, never patched.
+- [x] `src/sim/` stays free of Node APIs (the root `tsc -b` compiles it with the DOM lib and no Node types).
+- [x] `game-controller` runs in Compose profile `game` on `lab-net`, port `127.0.0.1:4500`; one game at a time; all timing values live in one config file.
+- [x] A full game played through the controller API against the running stack ends in a final report, along the path that ends Resilient; the API never returns `immediate`, `later`, `notes`, health or answer keys before they are revealed.
+- [x] `npm run build`, `npm test`, `npm run obs:smoke` and `npm run sim:smoke` pass.
+
+Simulator addition (documented in step 2, "Where the build differs"): `GET /state` gains `settled` and `settledAt`, so the controller can wait for a state change to finish playing out without reading the simulator’s internals.
 
 ## Where it fits
 
@@ -152,8 +154,8 @@ server/controller/
   game.ts           the game state machine (no HTTP, injected simulator client and clock)
   api.ts            HTTP API
   sim-client.ts     tiny fetch client for telemetry-sim's control API
-  tsconfig.json     Node types, erasable syntax; included in npm run build
-  test/             actions, diagnosis, scoring, paths (64), game (fake simulator), api
+  tsconfig.json     Node types, erasable syntax; included in npm run build (excludes src/sim/state.ts, which is lab-only DOM code)
+  test/             actions, diagnosis, scoring, paths (the 64-path test), game (fake simulator, no-spoiler scan, HTTP API)
 server/scripts/game.mjs     game:up / game:down / game:play (plays a path through the API and prints a transcript)
 ```
 

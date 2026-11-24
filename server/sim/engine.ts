@@ -733,13 +733,19 @@ export class Engine {
 
   status() {
     const rt = this.topology.rt;
+    // The latest applied state has finished playing out once its longest planned transition is over.
+    const last = this.transitionLog.at(-1);
+    const settleMs = last ? last.atMs + Math.max(0, ...last.transitions.map((t) => t.durationSec)) * 1000 : 0;
     return {
       runId: this.runId,
       seed: this.seed,
       time: new Date(this.lastTickEnd).toISOString(),
       state: this.state,
       scenario: this.scenario,
-      transitions: this.transitionLog.at(-1)?.transitions ?? [],
+      transitions: last?.transitions ?? [],
+      /** True once the transitions of the last applied state are over (used by the game controller). */
+      settled: this.lastTickEnd >= settleMs,
+      settledAt: last && last.transitions.length ? new Date(settleMs).toISOString() : null,
       runtime: {
         trafficRps: Math.round(this.lastRates.total),
         requests: this.stats,

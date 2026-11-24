@@ -20,6 +20,10 @@
     "sim:scenario": "node server/scripts/sim.mjs scenario",
     "sim:status": "node server/scripts/sim.mjs status",
     "sim:smoke": "node server/scripts/sim-smoke.mjs",
+    "game:up": "node server/scripts/game.mjs up",
+    "game:down": "node server/scripts/game.mjs down",
+    "game:dev": "node --watch server/controller/main.ts",
+    "game:play": "node server/scripts/game.mjs play",
     "test": "vitest run"
   },
   "dependencies": {
