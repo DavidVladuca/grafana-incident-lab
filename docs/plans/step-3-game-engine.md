@@ -154,7 +154,7 @@ server/controller/
   game.ts           the game state machine (no HTTP, injected simulator client and clock)
   api.ts            HTTP API
   sim-client.ts     tiny fetch client for telemetry-sim's control API
-  tsconfig.json     Node types, erasable syntax; included in npm run build (excludes src/sim/state.ts, which is lab-only DOM code)
+  tsconfig.json     Node types, erasable syntax; included in npm run build (step 4 removed src/sim/state.ts, the only lab-only DOM file, so nothing is excluded now)
   test/             actions, diagnosis, scoring, paths (the 64-path test), game (fake simulator, no-spoiler scan, HTTP API)
 server/scripts/game.mjs     game:up / game:down / game:play (plays a path through the API and prints a transcript)
 ```

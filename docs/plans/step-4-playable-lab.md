@@ -22,20 +22,20 @@ The choice titles the controller returns are the tree's own wording ("Patch reta
 
 ## Definition of done
 
-- [ ] `npm run lab:up` starts everything (stack, generator, controller); `npm run dev` serves the lab; a game can be started, played through all three incidents and finished from the browser alone.
-- [ ] The game view no longer contains `symptoms`; the no-spoiler scan covers every node's `symptoms`, `scenario`, `evidence`, `rootCause`, `secondary`, `notes`, and every choice's `immediate`, `later` and `notes`.
-- [ ] The built lab bundle (`dist/`) contains none of those texts and does not include `grafana_incident_tree_v2.json` (tested on every build).
-- [ ] The incident panel shows a player-safe brief per incident and customer reviews generated from what customers are experiencing right now; both change as the system degrades or recovers.
-- [ ] The shop in the lab's browser panel slows down, fails and returns "too many requests" in line with the real request metrics of the current run, and is healthy when no game is running.
-- [ ] *Report issue* lists the diagnosis catalog from the controller, submits to it, and shows the verdict (root cause / real but not the root / wrong) with unlimited retries and an attempt count.
-- [ ] Once solved, the remediation bar shows the four real choices; *Apply action* sends one; the lab shows rollout, recovery, verification and recurrence phases with what's happening and how long is left.
-- [ ] The final report screen shows the health tier, the verification and recurrence issues, each incident's diagnosis record and action, and the revealed answers.
-- [ ] *Open Grafana* opens a new tab on the player home dashboard, scoped to the current run.
-- [ ] Grafana has a generic set of on-call dashboards (overview, shop-api, PostgreSQL, Kubernetes), every query scoped to the run, and none of them incident-specific. A dashboard lint test checks run scoping, data source UIDs and that only catalogue metrics are used.
-- [ ] Anonymous players cannot see the *Internal* folder or its dashboards.
-- [ ] `npm run lab:fresh` wipes all telemetry and starts a clean lab in one command.
-- [ ] One full game played in the browser pane along the Resilient path, with screenshots of each phase and of Grafana during incident 1 and incident 3.
-- [ ] `npm run build`, `npm test`, `npm run obs:smoke` and `npm run sim:smoke` pass.
+- [x] `npm run lab:up` starts everything (stack, generator, controller); `npm run dev` serves the lab; a game can be started, played through all three incidents and finished from the browser alone.
+- [x] The game view no longer contains `symptoms`; the no-spoiler scan covers every node's `symptoms`, `scenario`, `evidence`, `rootCause`, `secondary`, `notes`, and every choice's `immediate`, `later` and `notes`.
+- [x] The built lab bundle (`dist/`) contains none of those texts and does not include `grafana_incident_tree_v2.json` (tested on every build).
+- [x] The incident panel shows a player-safe brief per incident and customer reviews generated from what customers are experiencing right now; both change as the system degrades or recovers.
+- [x] The shop in the lab's browser panel slows down, fails and returns "too many requests" in line with the real request metrics of the current run, and is healthy when no game is running.
+- [x] *Report issue* lists the diagnosis catalog from the controller, submits to it, and shows the verdict (root cause / real but not the root / wrong) with unlimited retries and an attempt count.
+- [x] Once solved, the remediation bar shows the four real choices; *Apply action* sends one; the lab shows rollout, recovery, verification and recurrence phases with what's happening and how long is left.
+- [x] The final report screen shows the health tier, the verification and recurrence issues, each incident's diagnosis record and action, and the revealed answers.
+- [x] *Open Grafana* opens a new tab on the player home dashboard, scoped to the current run.
+- [x] Grafana has a generic set of on-call dashboards (overview, shop-api, PostgreSQL, Kubernetes), every query scoped to the run, and none of them incident-specific. A dashboard lint test checks run scoping, data source UIDs and that only catalogue metrics are used.
+- [x] Anonymous players cannot see the *Internal* folder or its dashboards.
+- [x] `npm run lab:fresh` wipes all telemetry and starts a clean lab in one command.
+- [x] One full game played in the browser pane along the Resilient path, with screenshots of each phase and of Grafana during incident 1 and incident 3.
+- [x] `npm run build`, `npm test`, `npm run obs:smoke` and `npm run sim:smoke` pass.
 
 ## Where it fits
 
@@ -169,9 +169,9 @@ Items 2 and 3–5 can run in parallel once item 1 is in: one person on Grafana (
 
 Before every push: `git pull --rebase`, `npm run build`, `npm test`, `npm run obs:smoke`, `npm run sim:smoke`. UI changes are verified in the browser pane with the `lab-dev` config, with `CONTROLLER_TIME_SCALE` lowered for quick runs.
 
-## Decisions to confirm
+## Decisions (all confirmed)
 
-Recommendations are in the *Key decisions* table; listed here because they shape what players experience:
+All five were confirmed as recommended (item 5: one person did all six items). Listed because they shape what players experience:
 
 1. **Customer view from Prometheus** (recommended) or from the simulator's runtime.
 2. **Briefs per incident** (recommended) or per node.
@@ -186,6 +186,21 @@ Recommendations are in the *Key decisions* table; listed here because they shape
 - **Real-time pacing.** An index build takes about 1–2 minutes and a rolling deploy about a minute per pod. The phase bar says what's happening and for how long; `CONTROLLER_TIME_SCALE` keeps development fast.
 - **Customer view lag.** PromQL rates over 1 minute trail reality by up to a minute; the shop and reviews react a little after the dashboards. Acceptable, and consistent with what players see in Grafana.
 - **Grafana's `viewers_can_edit` is deprecated** (step 1). If a Grafana upgrade removes it, players lose Explore; the fallback in the step 1 plan applies.
+
+## Where the build differs
+
+Recorded while building; the plan above stays as it was written.
+
+1. **The incident names left the game view too, not only `symptoms`.** The tree's event names ("New deployment: checkout progressively crashes") are spoilers as well, so `GET /game` returns only `incident: { number }`. Titles come from `src/data/briefs.ts`. The final report still shows the names (the game is over). The no-spoiler test now scans every node text, choice text and event name, trigger and objective.
+2. **Commits.** Items 3 and 4 touch the same components and landed as one commit; the briefs and live-review calibration were finished after it. `src/sim/state.ts` was retired in item 5, not item 3, because the shop still depended on it until then.
+3. **Review thresholds were calibrated on real runs.** The plan's examples (checkout 5xx > 2 %, p95 > 3 s, 429 > 1 %) only fire in incidents 2 and 3. In incident 1 the leak shows up as short stalls when a pod restarts: checkout p99 about 1 s, page p95 about 0.4 s, errors under 1 % (a request lost with its process is not recorded, by design). So `GET /game/customer` also returns `p99Ms`, and reviews have mild "sluggish" complaints (checkout p99 > 800 ms, page p95 > 250 ms) next to the severe ones. The generator was not changed. The shop itself needs no thresholds: it draws from p50 and p95 per call.
+4. **Customer view caching and polling.** The controller caches the view for 5 s per run. The shop frames poll it themselves (same origin as the lab, CORS allowed) instead of receiving it from the lab, so the shop also works in its own window.
+5. **`grafana-init` is a Node script run by `obs:up`** (and checked by `obs:smoke`), not a Compose one-shot. It also removes the empty *Incidents* folder that step 1 provisioned; that provider is gone.
+6. **Dashboards.** The `run` variable is a hidden query variable (newest run by default, `?var-run=` overrides) rather than a constant. Links from panels to Explore are Grafana's built-in panel menu *Explore*, which carries the run filter; no custom links. Dashboards are read by Grafana at start: after `dashboards:build`, restart Grafana (`docker restart incidentlab-grafana-1`).
+7. **Bundle scan.** `server/scripts/scan-bundle.mjs` runs at the end of `npm run build` and in `test/lab/bundle.test.ts` (which also plants leaks to prove it finds them, and checks that lab sources import only types from `src/sim`). It compares 8-word windows, so quoting and escaping cannot hide a copy. `rootCause` as a property name is allowed (it is the report's field); "synthetic insulation" in product copy is allowed.
+8. **Tests under `test/lab/`** are typechecked by `test/lab/tsconfig.json` as part of `npm run build`.
+9. **Open Grafana** opens `/d/wg-overview/wintergear-overview?var-run=<runId>`; the report tab's address follows the incident.
+10. **Found on the way:** the author *Simulator* dashboard's "Database CPU" panel queried a label that does not exist (`service_name`) and was empty; fixed in its generator.
 
 ## Out of scope for step 4
 

@@ -1807,7 +1807,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "system_cpu_utilization_ratio{lab_run_id=\"$run\",service_name=\"postgres\"}",
+          "expr": "system_cpu_utilization_ratio{lab_run_id=\"$run\",job=\"wintergear/postgres\"}",
           "legendFormat": "cpu",
           "datasource": {
             "type": "prometheus",
