@@ -137,7 +137,7 @@ Tools pinned in `server/.env.example`: kind, kubectl, the kind node image, Postg
 
 ## Work breakdown (in order, each pushed to main when it works)
 
-1. **Capacity spike.** A throwaway kind cluster with a minimal Node API and Postgres, k6 at the target rates, on both of our machines. Measure CPU, memory and achieved rates; decide the traffic levels and the Docker Desktop memory requirement. Record the results in this plan. *(~1 day; gate: if neither machine can reach checkout 100 req/s, stop and decide together)*
+1. **Capacity spike (done on machine A, see *Spike results*; machine B still has to run `npm run real:spike`).** A throwaway kind cluster with a minimal Node API and Postgres, k6 at the target rates, on both of our machines. Measure CPU, memory and achieved rates; decide the traffic levels and the Docker Desktop memory requirement. Record the results in this plan. *(~1 day; gate: if neither machine can reach checkout 100 req/s, stop and decide together)*
 2. **Cluster and telemetry plumbing.** `kind-config`, namespaces, the in-cluster agent with k8s receivers forwarding to the Compose collector, `lab-system` excluded, `real:up`/`real:down`. Kubernetes metrics and events of a dummy Deployment show up in Grafana with the right names and labels. *(~1–2 days)*
 3. **shop-api, Postgres and the mock provider, incident 1 slice.** The four release images, schema and seed, the leak, OTel instrumentation, the mock provider, k6 baseline traffic. The operator with `POST /run` (template reset, warm-up), `PUT /state` for `release`, `replicas` and `memoryMiB`, `settled`. Gate: a real OOMKilled within the calibration window at 512 MiB, visible in Grafana exactly as in the generator; incident 1's evidence checks pass live. *(~3–4 days)*
 4. **Incidents 2 and 3.** Index build, pool sizes, `max_connections` with a real restart, DB tier, PgBouncer, the payment code paths, guard, idempotency, failover, provider chaos, ×5 traffic. Postgres receivers, `sqlquery` metrics and log-derived counters. *(~4–5 days)*
@@ -150,13 +150,41 @@ Items 2–5 sit in `server/real/`. Once item 3 is in, the other person can take 
 
 Before every push: `git pull --rebase`, `npm run build`, `npm test`, `npm run obs:smoke`, `npm run sim:smoke`, and from item 3 on `npm run real:smoke` for anything under `server/real/`.
 
-## Decisions to make before item 2
+## Decisions (settled before item 2)
 
-1. **kind, or Docker Desktop's built-in Kubernetes.** Recommendation: kind. It's scriptable, versions are pinned in the repo, and it's the same on both machines. Docker Desktop's Kubernetes is a per-machine setting that drifts.
-2. **Traffic levels.** Decided by the spike: the generator's full mix, or checkout at absolute rates with less browsing.
-3. **Memory budget.** Four 2 GiB replicas with an active leak (`n-DB` and its children) can really use several GiB. Recommendation: require Docker Desktop memory of at least 12 GB for the real backend, measured in the spike; if that's too much, cap the game length on those paths rather than shrinking limits players can see.
-4. **Warm-up length.** Recommendation: 10 minutes of baseline before the starting state, run while the player reads the first brief.
+1. **kind**, not Docker Desktop's built-in Kubernetes. Pinned in `server/.env.example`; `real:*` scripts use the installed kind if it has the pinned version, otherwise a checksum-verified copy in `server/real/.tools/` (git-ignored).
+2. **Traffic levels: the generator's full mix**, 400 req/s at ×1 and 2,000 req/s at ×5 (checkout 20/s and 100/s). Measured on machine A (below). Fallback if machine B can't do it: `x5-half` (1,000 req/s, checkout kept at 100/s), which is the same plan with browsing scaled down.
+3. **Memory budget.** Measured steady state is about 3 GiB of Docker memory for the whole lab (stack plus cluster plus k6) at ×5. What can exceed that is a leaking release at a large limit (four replicas at 2 GiB can grow to 8 GiB). Requirement: **Docker Desktop memory of at least 7 GiB** (enough for incident 1: two replicas at 512 MiB), **10 GiB recommended** for all paths. `real:up` stops below 7 GiB and warns below 10 GiB. Revisit after item 3 has measured the real leak's footprint; if the 4×2 GiB leak paths still don't fit, cap the game length on those paths rather than shrinking limits players can see.
+4. **Warm-up: 10 minutes** of baseline on the legacy release before the starting state.
 5. **Who takes what.** One person on `server/real/` (items 1–5), the other on the backend contract and the live checks (items 6–7).
+
+## Spike results
+
+`npm run real:spike` creates a throwaway kind cluster (`lab-spike`: one node, kindest/node v1.36.4), a minimal Node API (4 routes with the same database work per request as shop-api will do, checkout on the healthy short-transaction path with a 120–300 ms stand-in for the payment provider), Postgres 18.7 with 5,000 SKUs and 200,000 reservations, and k6 2.4.0 in the cluster in an open model (constant arrival rate, so a slow system can't slow the load down). It samples CPU and memory per container every 10 s and prints achieved rates, dropped iterations and failures. `--case x1|x5|x5-otel|x5-half|x5-lite`, `--seconds`, `--keep`.
+
+**Machine A** (Windows 11, 15.3 GB RAM, 12 logical CPUs, Docker Desktop 29.8.2 with 7.4 GiB and 12 CPUs, the step 1 stack and telemetry-sim running idle alongside, about 0.9 GiB). 120 s per case, shop-api pods limited to 1 CPU / 1 GiB, pool of 10 per pod.
+
+| Case | Replicas | Target req/s (checkout) | Achieved | Dropped | Failed | Checkout p95 | shop-api per pod, peak | Postgres, peak | k6, peak | kind node CPU (of 1200%) | All Docker containers, peak mem |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ×1 | 2 | 400 (20) | 400 (20) | 0 | 0% | 297 ms | 13% of a core, 42 MiB | 23%, 99 MiB | 45%, 73 MiB | 121% | 2.2 GiB |
+| ×5 | 4 | 2,000 (100) | 2,000 (100) | 0 | 0% | 299 ms | 27%, 33 MiB | 96%, 166 MiB | 147%, 116 MiB | 536% | 2.4 GiB |
+| ×5 with OpenTelemetry SDK | 4 | 2,000 (100) | 1,999 (100) | 138 of 240,000 | 0% | 299 ms | 33%, 72 MiB | 91%, 138 MiB | 138%, 142 MiB | 472% | 2.6 GiB |
+| ×5, half the browsing | 4 | 1,000 (100) | 1,000 (100) | 0 | 0% | 297 ms | 18%, 57 MiB | 58%, 120 MiB | 90%, 97 MiB | 264% | 2.4 GiB |
+| ×5, checkout and a little browsing | 4 | 500 (100) | 500 (100) | 0 | 0% | 297 ms | 16%, 58 MiB | 72%, 124 MiB | 70%, 84 MiB | 256% | 2.4 GiB |
+
+"×5 with OpenTelemetry SDK" runs the HTTP, `pg` and runtime instrumentation with 1% head sampling and OTLP export every 10 s to a collector (contrib 0.165.0) in `lab-system` that discards the data (the collector used 1% CPU and 46 MiB). Browse routes answer in 2–3 ms p95; checkout is dominated by the stand-in payment time.
+
+**Gate: passed.** Machine A sustains checkout at 100 req/s at ×5, and the full 2,000 req/s mix, with headroom: about 5 of 12 cores are busy in total (k6 about 1.4 of them, Postgres about 1). **Not measured by this spike, and still to be checked from item 3 on:** the real shop-api's pino logging, the logs bridge, manual spans and metrics, the Postgres and kubelet receivers and the log pipeline, a growing leak, and the observability stack under real ingest. Expect more CPU than the table shows; `real:smoke` and the live checks will say.
+
+**Machine B still has to run `npm run real:spike`** (it fetches kind itself; the first run pulls images and takes several minutes) and add its row here. If `x5` fails there, the fallback is `x5-half`.
+
+## Where the build differs
+
+Found while building; the sections above were corrected where they were wrong, and this list records the rest.
+
+- **Images are pulled by the cluster, not loaded.** `kind load docker-image` fails for multi-platform images with Docker's containerd image store (`content digest … not found`). Only images we build ourselves (single platform) are loaded; third-party images (Postgres, k6, collector, Redis, PgBouncer) are pulled by the node.
+- **Postgres readiness.** `pg_isready` without a host answers on the Unix socket while the image's init script still runs a temporary server that then shuts down, so the probe must use `-h 127.0.0.1`.
+- **OpenTelemetry package pins.** `@opentelemetry/sdk-node` 0.301.2 needs the API at 1.10 and brings `sdk-trace` / `sdk-metrics` 3.1.1 (the old `sdk-trace-base` name conflicts with it). The instrumentation names to check in item 3 are those of these versions.
 
 ## Risks
 

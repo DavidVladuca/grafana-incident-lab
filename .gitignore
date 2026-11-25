@@ -30,3 +30,7 @@ Thumbs.db
 
 # Telemetry data, only needed if someone switches Docker volumes to local folders
 server/data/
+
+# Pinned tool binaries downloaded by real:spike / real:up
+server/real/.tools/
+server/real/spike/last-result.json

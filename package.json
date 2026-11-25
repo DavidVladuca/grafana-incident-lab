@@ -23,6 +23,7 @@
     "lab:up": "node server/scripts/lab.mjs up",
     "lab:fresh": "node server/scripts/lab.mjs fresh",
     "lab:down": "node server/scripts/lab.mjs down",
+    "real:spike": "node server/scripts/real-spike.mjs",
     "game:up": "node server/scripts/game.mjs up",
     "game:down": "node server/scripts/game.mjs down",
     "game:dev": "node --watch server/controller/main.ts",
