@@ -1,7 +1,7 @@
 // shop-api: the WinterGear storefront API. Real code with real behaviour: the release baked into the image decides how availability
 // is queried (N+1, batched, or one query on reservations) and whether handled requests leave debug objects behind (the leak).
 import http from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import v8 from 'node:v8';
 import { monitorEventLoopDelay, PerformanceObserver, constants as perfConstants } from 'node:perf_hooks';
@@ -17,7 +17,7 @@ const log = makeLogger(tel.logger);
 
 // ------------------------------------------------------------------------------------------------ configuration (a mounted ConfigMap)
 const CONFIG_PATH = process.env.CONFIG_PATH ?? '/etc/shop/config.json';
-const config = { poolPerReplica: 20, sqlTimeoutSec: 2, dbHost: 'postgres', paymentBaseUrl: 'http://payments-primary.example' };
+const config = { poolPerReplica: 20, sqlTimeoutSec: 2, dbHost: 'postgres', paymentBaseUrl: 'http://payments-primary.example', paymentFlow: 'inside-transaction', paymentGuard: 'none', paymentIdempotency: false };
 let configRevision = '';
 function loadConfig() {
   try {
@@ -26,6 +26,12 @@ function loadConfig() {
     if (text === configRevision) return;
     configRevision = text;
     Object.assign(config, JSON.parse(text));
+    if (pool && pool.options.host !== config.dbHost) {
+      // the database moved (PgBouncer started or stopped): new connections go to the new host, the old pool drains
+      const old = pool;
+      createPool();
+      setTimeout(() => old.end().catch(() => {}), 15000);
+    }
     if (pool) pool.options.max = config.poolPerReplica;
     log('INFO', `configuration reloaded (pool ${config.poolPerReplica}, statement timeout ${config.sqlTimeoutSec}s)`);
   } catch (e) {
@@ -89,13 +95,13 @@ function createPool() {
   });
   pool.on('connect', (c) => c.query(`SET statement_timeout = ${Math.round(config.sqlTimeoutSec * 1000)}`).catch(() => {}));
   pool.on('error', (e) => log('ERROR', `Unexpected error on idle connection: ${e.message}`));
-  poolCount.addCallback((o) => {
-    o.observe(pool.totalCount - pool.idleCount, { ...POOL_NAME, 'db.client.connection.state': 'used' });
-    o.observe(pool.idleCount, { ...POOL_NAME, 'db.client.connection.state': 'idle' });
-  });
-  poolMax.addCallback((o) => o.observe(pool.options.max, POOL_NAME));
-  poolPending.addCallback((o) => o.observe(pool.waitingCount, POOL_NAME));
 }
+poolCount.addCallback((o) => {
+  o.observe(pool.totalCount - pool.idleCount, { ...POOL_NAME, 'db.client.connection.state': 'used' });
+  o.observe(pool.idleCount, { ...POOL_NAME, 'db.client.connection.state': 'idle' });
+});
+poolMax.addCallback((o) => o.observe(pool.options.max, POOL_NAME));
+poolPending.addCallback((o) => o.observe(pool.waitingCount, POOL_NAME));
 createPool();
 
 /** Map a failure to the catalogue's low-cardinality error.type. */
@@ -236,19 +242,87 @@ async function addToCart(ctx) {
   }
 }
 
-/** Calls the payment provider. The call is a client span and counts as one attempt with its outcome. */
-async function authorizePayment(ctx, amount) {
+// ---- payment provider client: timeout and circuit breaker (when paymentGuard is on), idempotency keys (when paymentIdempotency is on)
+const BREAKER = { failuresToOpen: 5, windowMs: 10000, openMs: 10000 };
+const breakers = new Map(); // server.address -> { state: 0 closed | 1 half-open | 2 open, failures: number[], openedAt: number, probing: boolean }
+const breakerState = meter.createObservableGauge('shop.payment.circuit_breaker.state', { unit: '{state}' });
+breakerState.addCallback((o) => {
+  if (config.paymentGuard !== 'timeout+breaker') return;
+  for (const [server, b] of breakers) o.observe(b.state, { 'server.address': server });
+});
+function breakerFor(server) {
+  let b = breakers.get(server);
+  if (!b) breakers.set(server, (b = { state: 0, failures: [], openedAt: 0, probing: false }));
+  return b;
+}
+const stateName = ['closed', 'half-open', 'open'];
+function setBreaker(b, server, state) {
+  if (b.state === state) return;
+  b.state = state;
+  log(state === 2 ? 'WARN' : 'INFO', `circuit breaker ${state === 2 ? 'opened' : state === 1 ? 'half-open' : 'closed'} for ${server}`);
+}
+/** Returns false when the breaker rejects the call. */
+function breakerAllows(server) {
+  const b = breakerFor(server);
+  if (b.state === 2 && Date.now() - b.openedAt >= BREAKER.openMs) {
+    setBreaker(b, server, 1);
+    b.probing = false;
+  }
+  if (b.state === 2) return false;
+  if (b.state === 1) {
+    if (b.probing) return false;
+    b.probing = true;
+  }
+  return true;
+}
+function breakerRecord(server, ok) {
+  const b = breakerFor(server);
+  const now = Date.now();
+  if (b.state === 1) {
+    b.probing = false;
+    if (ok) {
+      b.failures = [];
+      setBreaker(b, server, 0);
+    } else {
+      b.openedAt = now;
+      setBreaker(b, server, 2);
+    }
+    return;
+  }
+  if (ok) return;
+  b.failures = b.failures.filter((t) => now - t < BREAKER.windowMs);
+  b.failures.push(now);
+  if (b.failures.length >= BREAKER.failuresToOpen) {
+    b.openedAt = now;
+    setBreaker(b, server, 2);
+  }
+}
+
+/** One call to the provider: a client span, the duration histogram and one attempt with its outcome. */
+async function callProvider(ctx, amount, key) {
   const url = new URL('/authorize', config.paymentBaseUrl);
   const server = url.hostname;
+  const guarded = config.paymentGuard === 'timeout+breaker';
+  if (guarded && !breakerAllows(server)) {
+    trace.getSpan(ctx.otel)?.addEvent('circuit_open');
+    log('ERROR', `circuit breaker open for ${server}, payment authorization rejected without calling the provider`);
+    throw new RequestError('circuit open', 503, 'circuit_open');
+  }
   const span = tracer.startSpan('POST', { kind: SpanKind.CLIENT, attributes: { 'http.request.method': 'POST', 'server.address': server, 'url.full': url.href } }, ctx.otel);
   const started = performance.now();
   let status = 0;
   let outcome = 'unknown';
   let errType;
+  let duplicate = false;
   try {
-    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount }), signal: AbortSignal.timeout(30000) });
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-checkout-id': ctx.checkoutId, ...(key ? { 'idempotency-key': key } : {}) },
+      body: JSON.stringify({ amount }),
+      signal: AbortSignal.timeout(guarded ? 2000 : 30000),
+    });
     status = res.status;
-    await res.arrayBuffer();
+    duplicate = (await res.json().catch(() => ({}))).duplicate === true;
     outcome = status < 300 ? 'authorized' : status === 402 ? 'declined' : 'failed';
     if (status >= 500) errType = 'payment_error';
   } catch (e) {
@@ -260,18 +334,31 @@ async function authorizePayment(ctx, amount) {
   clientDuration.record(seconds, attrs, trace.setSpan(ctx.otel, span));
   paymentAttempts.add(1, { outcome, 'server.address': server });
   if (status) span.setAttribute('http.response.status_code', status);
+  if (duplicate) log('INFO', 'idempotency key reused, skipping duplicate charge', { 'server.address': server });
+  if (guarded) breakerRecord(server, !errType);
   if (errType) {
     span.setAttribute('error.type', errType);
     span.setStatus({ code: SpanStatusCode.ERROR, message: errType });
-    log('ERROR', `provider returned ${status || 'no response'} for ${server}`);
+    log('ERROR', errType === 'payment_timeout' ? `payment authorization timed out after ${guarded ? 2000 : 30000}ms` : `provider returned ${status || 'no response'} for ${server}`);
   }
   span.end();
-  if (errType) throw new RequestError('payment failed', 502, errType);
+  if (errType) throw new RequestError('payment failed', errType === 'payment_timeout' ? 504 : 502, errType);
   return outcome;
 }
 
+/** With the guard on, a failed authorization is retried once. The key makes the retry safe when idempotency is on. */
+async function authorizePayment(ctx, amount) {
+  const key = config.paymentIdempotency ? ctx.checkoutId : undefined;
+  try {
+    return await callProvider(ctx, amount, key);
+  } catch (e) {
+    if (config.paymentGuard !== 'timeout+breaker' || e.errorType === 'circuit_open') throw e;
+    return callProvider(ctx, amount, key);
+  }
+}
+
 // Checkout with the payment inside the database transaction: the inventory row stays locked while the provider answers.
-async function checkout(ctx) {
+async function checkoutInsideTransaction(ctx) {
   const client = await acquire(ctx);
   try {
     await inSpan(ctx, 'db.availability_check', async (c) => {
@@ -285,7 +372,7 @@ async function checkout(ctx) {
         await query(ctx, client, 'ROLLBACK', null, 'ROLLBACK', []);
         return { status: 402, body: '{"error":"declined"}' };
       }
-      await query(ctx, client, 'INSERT', 'orders', 'INSERT INTO orders (sku, status) VALUES ($1, $2)', [ctx.sku, 'paid']);
+      await query(ctx, client, 'INSERT', 'orders', 'INSERT INTO orders (sku, status, checkout_id) VALUES ($1, $2, $3)', [ctx.sku, 'paid', ctx.checkoutId]);
       await query(ctx, client, 'COMMIT', null, 'COMMIT', []);
       ordersPlaced.add(1);
       return { status: 200, body: '{"ok":true}' };
@@ -297,6 +384,63 @@ async function checkout(ctx) {
     client.release();
   }
 }
+
+// Checkout in short transactions: reserve and commit, pay with no connection and no lock held, then confirm.
+async function checkoutShortTransactions(ctx) {
+  let orderId;
+  const client = await acquire(ctx);
+  try {
+    await inSpan(ctx, 'db.availability_check', async (c) => {
+      await query(c, client, 'SELECT', 'inventory', 'SELECT quantity, reserved FROM inventory WHERE sku = $1', [ctx.sku]);
+    });
+    await query(ctx, client, 'BEGIN', null, 'BEGIN', []);
+    try {
+      await query(ctx, client, 'UPDATE', 'inventory', 'UPDATE inventory SET reserved = reserved + 1 WHERE sku = $1', [ctx.sku]);
+      orderId = (await query(ctx, client, 'INSERT', 'orders', 'INSERT INTO orders (sku, status, checkout_id) VALUES ($1, $2, $3) RETURNING id', [ctx.sku, 'reserved', ctx.checkoutId])).rows[0].id;
+      await query(ctx, client, 'COMMIT', null, 'COMMIT', []);
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    }
+  } finally {
+    client.release();
+  }
+  let outcome;
+  try {
+    outcome = await authorizePayment(ctx, 49);
+  } catch (e) {
+    await releaseReservation(ctx, orderId).catch(() => {});
+    throw e;
+  }
+  const done = await acquire(ctx);
+  try {
+    if (outcome === 'declined') {
+      await releaseReservation(ctx, orderId, done);
+      return { status: 402, body: '{"error":"declined"}' };
+    }
+    await query(ctx, done, 'BEGIN', null, 'BEGIN', []);
+    await query(ctx, done, 'UPDATE', 'orders', "UPDATE orders SET status = 'paid' WHERE id = $1", [orderId]);
+    await query(ctx, done, 'COMMIT', null, 'COMMIT', []);
+    ordersPlaced.add(1);
+    return { status: 200, body: '{"ok":true}' };
+  } catch (e) {
+    await done.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    done.release();
+  }
+}
+async function releaseReservation(ctx, orderId, existing) {
+  const client = existing ?? (await acquire(ctx));
+  try {
+    await client.query("UPDATE orders SET status = 'cancelled' WHERE id = $1", [orderId]);
+    await client.query('UPDATE inventory SET reserved = reserved - 1 WHERE sku = $1', [ctx.sku]);
+  } finally {
+    if (!existing) client.release();
+  }
+}
+
+const checkout = (ctx) => (config.paymentFlow === 'short-transaction' ? checkoutShortTransactions(ctx) : checkoutInsideTransaction(ctx));
 
 const ROUTES = [
   { method: 'GET', re: /^\/api\/products$/, route: '/api/products', handler: listProducts },
@@ -325,7 +469,7 @@ const server = http.createServer(async (req, res) => {
   const routeAttr = { 'http.route': r.route };
   activeRequests.add(1, routeAttr);
   const span = tracer.startSpan(`${req.method} ${r.route}`, { kind: SpanKind.SERVER, attributes: { 'http.request.method': req.method, 'http.route': r.route, 'url.path': path } });
-  const ctx = { otel: trace.setSpan(context.active(), span), queries: 0, sku: randomSku() };
+  const ctx = { otel: trace.setSpan(context.active(), span), queries: 0, sku: randomSku(), checkoutId: req.headers['x-checkout-id'] ?? randomUUID() };
   let status = 200;
   let errType;
   await context.with(ctx.otel, async () => {

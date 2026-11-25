@@ -22,7 +22,9 @@ const PG_HOST = process.env.PGHOST ?? `postgres.${WG}.svc.cluster.local`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Fields the operator can apply to the running cluster so far. Everything else must equal what is deployed. */
-const SUPPORTED = new Set<string>(['release', 'memoryLeak', 'replicas', 'memoryMiB', 'poolPerReplica', 'sqlTimeoutSec', 'paymentProvider']);
+const SUPPORTED = new Set<string>(['release', 'memoryLeak', 'replicas', 'memoryMiB', 'poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'indexPresent', 'postgresMaxConnections', 'dbSize', 'pgBouncer', 'paymentFlow', 'paymentGuard', 'paymentIdempotency']);
+const DB_SIZES = { standard: { cpu: '4', memory: '1Gi' }, large: { cpu: '8', memory: '2Gi' } } as const;
+const INDEX_NAME = 'reservations_sku_status_idx';
 
 interface Transition {
   kind: string;
@@ -67,7 +69,7 @@ async function track<T>(fn: () => Promise<T>): Promise<T> {
 
 // ------------------------------------------------------------------------------------------------ cluster operations
 function shopConfig(s: SystemState) {
-  return { poolPerReplica: s.poolPerReplica, sqlTimeoutSec: s.sqlTimeoutSec, dbHost: 'postgres', paymentBaseUrl: `http://payments-${s.paymentProvider}.example` };
+  return { poolPerReplica: s.poolPerReplica, sqlTimeoutSec: s.sqlTimeoutSec, dbHost: s.pgBouncer ? 'pgbouncer' : 'postgres', paymentBaseUrl: `http://payments-${s.paymentProvider}.example`, paymentFlow: s.paymentFlow, paymentGuard: s.paymentGuard, paymentIdempotency: s.paymentIdempotency };
 }
 
 async function writeConfig(s: SystemState): Promise<void> {
@@ -144,7 +146,7 @@ async function ensureSeed(): Promise<void> {
   await waitForPostgres();
   const admin = await adminClient('postgres');
   try {
-    const label = `seed ${SEED_RESERVATIONS}`;
+    const label = `seed ${SEED_RESERVATIONS} v2`;
     const row = (await admin.query("SELECT shobj_description(oid, 'pg_database') AS label FROM pg_database WHERE datname = 'shop_seed'")).rows[0];
     if (row?.label === label) return;
     if (row) await admin.query('DROP DATABASE shop_seed'); // built with other settings
@@ -165,9 +167,88 @@ async function ensureSeed(): Promise<void> {
   }
   await seed.end();
   const mark = await adminClient('postgres');
-  await mark.query(`COMMENT ON DATABASE shop_seed IS '${`seed ${SEED_RESERVATIONS}`}'`);
+  await mark.query(`COMMENT ON DATABASE shop_seed IS '${`seed ${SEED_RESERVATIONS} v2`}'`);
   await mark.end();
   console.log('seeded');
+}
+
+/** Postgres is ready when its StatefulSet has rolled out and it accepts connections. */
+async function waitPostgresReady(timeoutMs = 240000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  await sleep(2000);
+  for (;;) {
+    try {
+      const sts = await kube.call('GET', `/apis/apps/v1/namespaces/${WG}/statefulsets/postgres`);
+      const ok = (sts.status.observedGeneration ?? 0) >= sts.metadata.generation && (sts.status.readyReplicas ?? 0) === 1 && sts.status.currentRevision === sts.status.updateRevision;
+      if (ok) {
+        (await adminClient('postgres')).end().catch(() => {});
+        return;
+      }
+    } catch {
+      /* restarting */
+    }
+    if (Date.now() > deadline) throw new Error('postgres did not come back');
+    await sleep(2000);
+  }
+}
+
+async function postgresSettled(): Promise<boolean> {
+  const sts = await kube.call('GET', `/apis/apps/v1/namespaces/${WG}/statefulsets/postgres`);
+  return (sts.status.observedGeneration ?? 0) >= sts.metadata.generation && (sts.status.readyReplicas ?? 0) === 1 && sts.status.currentRevision === sts.status.updateRevision;
+}
+
+/** max_connections and the database size are real Postgres settings: a restart, with a blip every client sees. */
+async function configureDatabase(maxConnections: number, size: 'standard' | 'large'): Promise<void> {
+  const admin = await adminClient('postgres');
+  let current = 0;
+  try {
+    current = Number((await admin.query('SHOW max_connections')).rows[0].max_connections);
+    if (current !== maxConnections) await admin.query(`ALTER SYSTEM SET max_connections = ${Math.round(maxConnections)}`);
+  } finally {
+    await admin.end();
+  }
+  const sts = await kube.call('GET', `/apis/apps/v1/namespaces/${WG}/statefulsets/postgres`);
+  const res = sts.spec.template.spec.containers[0].resources?.limits ?? {};
+  const want = DB_SIZES[size];
+  if (res.cpu !== want.cpu || res.memory !== want.memory) {
+    await kube.call('PATCH', `/apis/apps/v1/namespaces/${WG}/statefulsets/postgres`, { spec: { template: { spec: { containers: [{ name: 'postgres', resources: { limits: want, requests: { cpu: '500m', memory: '256Mi' } } }] } } } }, 'application/strategic-merge-patch+json');
+  } else if (current !== maxConnections) {
+    await kube.call('DELETE', `/api/v1/namespaces/${WG}/pods/postgres-0`);
+  } else return;
+  await waitPostgresReady();
+}
+
+async function setIndex(present: boolean): Promise<void> {
+  const db = await adminClient('shop');
+  try {
+    if (present) {
+      await db.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${INDEX_NAME} ON reservations (sku, status)`);
+      await db.query('ANALYZE reservations');
+    } else await db.query(`DROP INDEX CONCURRENTLY IF EXISTS ${INDEX_NAME}`);
+  } finally {
+    await db.end();
+  }
+}
+
+async function setPooler(replicas: 0 | 1): Promise<void> {
+  await kube.call('PATCH', `/apis/apps/v1/namespaces/${WG}/statefulsets/pgbouncer`, { spec: { replicas } }, 'application/merge-patch+json');
+  if (replicas === 0) return;
+  const deadline = Date.now() + 120000;
+  for (;;) {
+    const sts = await kube.call('GET', `/apis/apps/v1/namespaces/${WG}/statefulsets/pgbouncer`);
+    if ((sts.status.readyReplicas ?? 0) === 1) return;
+    if (Date.now() > deadline) throw new Error('pgbouncer did not become ready');
+    await sleep(2000);
+  }
+}
+
+async function setStatementTimeout(sec: number): Promise<void> {
+  const admin = await adminClient('postgres');
+  try {
+    await admin.query(`ALTER DATABASE shop SET statement_timeout = '${Math.round(sec * 1000)}ms'`);
+  } finally {
+    await admin.end();
+  }
 }
 
 async function resetDatabase(): Promise<void> {
@@ -204,13 +285,19 @@ async function startRun(r: Run, start: SystemState, sc: Scenario, warmupMs: numb
     if (!alive()) return;
     // 3. fresh database, the previous release at baseline
     await track(async () => {
-      await resetDatabase();
       const prev = previousState(start);
+      await configureDatabase(prev.postgresMaxConnections, prev.dbSize);
+      await resetDatabase();
+      await setStatementTimeout(prev.sqlTimeoutSec);
+      if (prev.indexPresent) await setIndex(true);
+      if (prev.pgBouncer) await setPooler(1);
+      else await setPooler(0);
       await writeConfig(prev);
       state = prev;
       await deployShop(prev);
       await waitSettled(WG, 'shop-api', 180000);
     });
+    for (const id of ['primary', 'secondary']) await fetch(`http://payments-${id}.${LAB}.svc.cluster.local/ledger`, { method: 'DELETE', signal: AbortSignal.timeout(5000) }).catch(() => {});
     await applyScenario(presetScenario('baseline')!);
     if (!alive()) return;
     // 4. warm-up on the previous release, then the starting state is rolled out
@@ -237,7 +324,13 @@ function planTransitions(prev: SystemState, next: SystemState): Transition[] {
   if (deploy.length) out.push({ kind: 'rolling-deploy', fields: deploy, description: `new ReplicaSet; ${next.replicas} pods replaced one at a time`, durationSec: next.replicas * 30 });
   const scale = changed('replicas');
   if (scale.length) out.push({ kind: 'scale', fields: scale, description: `scale from ${prev.replicas} to ${next.replicas} pods`, durationSec: 20 });
-  const config = changed('poolPerReplica', 'sqlTimeoutSec', 'paymentProvider');
+  const db = changed('postgresMaxConnections', 'dbSize');
+  if (db.length) out.push({ kind: 'database-restart', fields: db, description: 'Postgres restarts with the new setting; clients see a short outage', durationSec: 30 });
+  const index = changed('indexPresent');
+  if (index.length) out.push({ kind: 'index-build', fields: index, description: next.indexPresent ? 'CREATE INDEX CONCURRENTLY on reservations(sku, status)' : 'DROP INDEX CONCURRENTLY', durationSec: next.indexPresent ? 90 : 5 });
+  const pooler = changed('pgBouncer');
+  if (pooler.length) out.push({ kind: next.pgBouncer ? 'pooler-start' : 'pooler-stop', fields: pooler, description: next.pgBouncer ? 'PgBouncer starts; shop-api switches to it when it is ready' : 'shop-api switches back to Postgres; PgBouncer is removed', durationSec: 60 });
+  const config = changed('poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'paymentFlow', 'paymentGuard', 'paymentIdempotency');
   if (config.length) out.push({ kind: 'config-rollout', fields: config, description: 'ConfigMap changed; mounted files reach pods on the kubelet sync period', durationSec: 60 });
   return out;
 }
@@ -247,8 +340,31 @@ async function applyState(next: SystemState): Promise<Transition[]> {
   return track(async () => {
     const prev = state ?? next;
     const t = planTransitions(prev, next);
-    if (t.some((x) => x.kind === 'config-rollout')) await writeConfig(next);
-    if (t.some((x) => x.kind !== 'config-rollout') || !state) await deployShop(next);
+    const poolerOp = t.find((x) => x.kind === 'pooler-start' || x.kind === 'pooler-stop');
+    if (t.some((x) => x.kind === 'config-rollout') && !poolerOp) await writeConfig(next);
+    if (t.some((x) => x.kind === 'config-rollout') && poolerOp) await writeConfig({ ...next, pgBouncer: prev.pgBouncer });
+    if (prev.sqlTimeoutSec !== next.sqlTimeoutSec) await setStatementTimeout(next.sqlTimeoutSec);
+    if (t.some((x) => x.kind === 'rolling-deploy' || x.kind === 'scale') || !state) await deployShop(next);
+    // slow, real operations run in the background; `settled` stays false until they are over
+    if (t.some((x) => x.kind === 'database-restart' || x.kind === 'index-build' || x.kind === 'pooler-start' || x.kind === 'pooler-stop')) {
+      void track(async () => {
+        try {
+          if (t.some((x) => x.kind === 'database-restart')) await configureDatabase(next.postgresMaxConnections, next.dbSize);
+          if (t.some((x) => x.kind === 'index-build')) await setIndex(next.indexPresent);
+          if (poolerOp?.kind === 'pooler-start') {
+            await setPooler(1);
+            await writeConfig(next); // shop-api follows once PgBouncer accepts connections
+          } else if (poolerOp) {
+            await writeConfig(next);
+            await sleep(75000); // let the mounted file reach every pod before PgBouncer goes away
+            await setPooler(0);
+          }
+        } catch (e) {
+          console.error('background operation failed:', e);
+          if (run) run.error = (e as Error).message;
+        }
+      });
+    }
     state = next;
     transitions = t;
     lastApplyAt = Date.now();
@@ -259,7 +375,7 @@ async function applyState(next: SystemState): Promise<Transition[]> {
 // ------------------------------------------------------------------------------------------------ status
 async function status() {
   const pods = await kube.listPods(WG, 'app=shop-api');
-  const settledNow = run?.phase === 'running' && working === 0 && (await Promise.all([kube.deploymentSettled(WG, 'shop-api'), kube.deploymentSettled(LAB, 'otel-agent')])).every(Boolean);
+  const settledNow = run?.phase === 'running' && working === 0 && (await Promise.all([kube.deploymentSettled(WG, 'shop-api'), kube.deploymentSettled(LAB, 'otel-agent'), postgresSettled()])).every(Boolean);
   const maxSec = Math.max(0, ...transitions.map((t) => t.durationSec));
   return {
     runId: run?.id ?? null,
@@ -404,6 +520,43 @@ createServer(async (req, res) => {
     return send(res, 400, { error: (e as Error).message });
   }
 }).listen(PORT, '0.0.0.0', () => console.log(`lab-operator listening on :${PORT}`));
+
+// ------------------------------------------------------------------------------------------------ reconciliation
+// Payments that need manual reconciliation: charges at a provider without a paid order (the order failed after the charge), plus
+// every extra charge of the same checkout (a retry that was not idempotent). The providers keep the ledger; the orders are in the
+// database. The number is a gauge of the shop's deployment, sent like any other metric of the shop.
+async function reconciliationPending(): Promise<number> {
+  const charges = new Map<string, number>();
+  for (const id of ['primary', 'secondary']) {
+    const res = await fetch(`http://payments-${id}.${LAB}.svc.cluster.local/ledger`, { signal: AbortSignal.timeout(5000) });
+    for (const [checkout, n] of Object.entries((await res.json()) as Record<string, number>)) charges.set(checkout, (charges.get(checkout) ?? 0) + n);
+  }
+  const db = await adminClient('shop');
+  let paid: Set<string>;
+  try {
+    paid = new Set((await db.query("SELECT checkout_id FROM orders WHERE status = 'paid'")).rows.map((r: { checkout_id: string }) => r.checkout_id));
+  } finally {
+    await db.end();
+  }
+  let pending = 0;
+  for (const [checkout, n] of charges) pending += (n - 1) + (paid.has(checkout) ? 0 : 1);
+  return pending;
+}
+
+async function pushReconciliation(): Promise<void> {
+  if (run?.phase !== 'running') return;
+  const value = await reconciliationPending();
+  const now = String(BigInt(Date.now()) * 1_000_000n);
+  const attr = (key: string, v: string) => ({ key, value: { stringValue: v } });
+  const body = {
+    resourceMetrics: [{
+      resource: { attributes: [attr('service.name', 'shop-api'), attr('service.instance.id', 'shop-api-deployment'), attr('service.namespace', 'wintergear'), attr('deployment.environment.name', 'production'), attr('cloud.region', 'eu-west-1')] },
+      scopeMetrics: [{ scope: { name: 'shop' }, metrics: [{ name: 'shop.payment.reconciliation.pending', unit: '{payment}', gauge: { dataPoints: [{ timeUnixNano: now, asInt: String(value) }] } }] }],
+    }],
+  };
+  await fetch(`http://otel-agent.${LAB}.svc.cluster.local:4318/v1/metrics`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+}
+setInterval(() => void pushReconciliation().catch(() => {}), 10000).unref();
 
 const seeded = ensureSeed();
 seeded.catch((e) => console.error('seeding failed:', e));

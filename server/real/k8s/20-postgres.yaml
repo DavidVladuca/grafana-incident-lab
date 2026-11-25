@@ -17,7 +17,7 @@ spec:
       containers:
         - name: postgres
           image: @@POSTGRES_IMAGE@@
-          args: ["-c", "max_connections=60", "-c", "shared_buffers=256MB", "-c", "log_min_duration_statement=250", "-c", "log_lock_waits=on", "-c", "deadlock_timeout=1s", "-c", "max_parallel_workers_per_gather=0"]
+          args: ["-c", "shared_buffers=256MB", "-c", "log_min_duration_statement=100", "-c", "log_line_prefix=", "-c", "log_lock_waits=on", "-c", "deadlock_timeout=1s", "-c", "max_parallel_workers_per_gather=0"]
           env:
             - { name: POSTGRES_USER, value: shop }
             - { name: POSTGRES_PASSWORD, value: shop }

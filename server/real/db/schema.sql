@@ -13,7 +13,7 @@ INSERT INTO reservations (sku, status, created_at)
   SELECT 1 + (g::bigint * 7919 % 5000)::int, (ARRAY['confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'confirmed', 'released', 'held'])[1 + g % 10], now() - (g % 86400) * interval '1 second'
   FROM generate_series(1, :reservations) g;
 
-CREATE TABLE orders (id bigserial PRIMARY KEY, sku int NOT NULL, status text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE orders (id bigserial PRIMARY KEY, sku int NOT NULL, status text NOT NULL, checkout_id text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE cart_items (id bigserial PRIMARY KEY, cart text NOT NULL, sku int NOT NULL, quantity int NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 
 ANALYZE;

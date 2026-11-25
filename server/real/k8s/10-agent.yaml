@@ -47,6 +47,8 @@ data:
         endpoint: https://${env:K8S_HOST_IP}:10250
         insecure_skip_verify: true
         metric_groups: [container]
+        metrics:
+          k8s.container.cpu_limit_utilization: { enabled: true }
       k8s_cluster:
         collection_interval: 10s
         namespaces: [wintergear]
@@ -59,8 +61,105 @@ data:
       k8s_objects/pods:
         objects:
           - { name: pods, mode: watch, namespaces: [wintergear] }
+      # ---- Postgres logs: the container's log file on the node
+      filelog/postgres:
+        include: [/var/log/pods/wintergear_postgres-0_*/postgres/*.log]
+        start_at: end
+        include_file_path: true
+        operators:
+          - type: container
+            add_metadata_from_filepath: true
+          # one log entry spans several lines (a statement, its DETAIL and parameters)
+          - type: recombine
+            combine_field: body
+            is_first_entry: body matches "^(LOG|ERROR|FATAL|WARNING|PANIC|NOTICE|INFO):"
+            combine_with: "\n"
+            max_log_size: 65536
+      filelog/pgbouncer:
+        include: [/var/log/pods/wintergear_pgbouncer-0_*/pgbouncer/*.log]
+        start_at: end
+        include_file_path: true
+        operators:
+          - type: container
+            add_metadata_from_filepath: true
+      # ---- PgBouncer: its admin console, queried like a database
+      sql_query/pgbouncer:
+        driver: postgres
+        datasource: "host=pgbouncer.wintergear.svc.cluster.local port=5432 user=shop password=shop dbname=pgbouncer sslmode=disable"
+        collection_interval: 10s
+        queries:
+          - sql: "SHOW POOLS"
+            metrics:
+              - { metric_name: pgbouncer.clients, value_column: cl_active, attribute_columns: [database], static_attributes: { state: active }, data_type: gauge, value_type: int, unit: "{client}" }
+              - { metric_name: pgbouncer.clients, value_column: cl_waiting, attribute_columns: [database], static_attributes: { state: waiting }, data_type: gauge, value_type: int, unit: "{client}" }
+              - { metric_name: pgbouncer.servers, value_column: sv_active, attribute_columns: [database], static_attributes: { state: active }, data_type: gauge, value_type: int, unit: "{connection}" }
+              - { metric_name: pgbouncer.servers, value_column: sv_idle, attribute_columns: [database], static_attributes: { state: idle }, data_type: gauge, value_type: int, unit: "{connection}" }
+      # ---- Postgres: the receiver's own metrics, plus the ones it lacks from SQL on the statistics views
+      postgresql:
+        endpoint: postgres.wintergear.svc.cluster.local:5432
+        transport: tcp
+        username: shop
+        password: shop
+        databases: [shop]
+        collection_interval: 10s
+        tls: { insecure: true }
+        metrics:
+          postgresql.sequential_scans: { enabled: true }
+      sql_query:
+        driver: postgres
+        datasource: "host=postgres.wintergear.svc.cluster.local port=5432 user=shop password=shop dbname=shop sslmode=disable"
+        collection_interval: 10s
+        queries:
+          - sql: "SELECT s.state, count(a.pid) AS n FROM (VALUES ('active'), ('idle'), ('idle_in_transaction')) s(state) LEFT JOIN pg_stat_activity a ON a.datname = 'shop' AND replace(a.state, ' ', '_') = s.state GROUP BY 1"
+            metrics:
+              - { metric_name: postgresql.activity.count, value_column: n, attribute_columns: [state], data_type: gauge, value_type: int, unit: "{connection}" }
+          - sql: "SELECT mode, rel, sum(n)::bigint AS n FROM (SELECT l.mode AS mode, coalesce(c.relname, 'inventory') AS rel, count(*) AS n FROM pg_locks l LEFT JOIN pg_class c ON c.oid = l.relation WHERE NOT l.granted GROUP BY 1, 2 UNION ALL SELECT 'ShareLock', 'inventory', 0) x GROUP BY 1, 2"
+            metrics:
+              - { metric_name: postgresql.lock.waits, value_column: n, attribute_columns: [mode, rel], data_type: gauge, value_type: int, unit: "{lock}" }
+          - sql: "SELECT relname AS rel, (seq_tup_read + idx_tup_fetch) AS n FROM pg_stat_user_tables"
+            metrics:
+              - { metric_name: postgresql.rows.scanned, value_column: n, attribute_columns: [rel], data_type: sum, monotonic: true, aggregation: cumulative, value_type: int, unit: "{row}" }
+          - sql: "SELECT index_relid::regclass::text AS idx, CASE WHEN blocks_total > 0 THEN blocks_done::float / blocks_total ELSE 0 END AS p FROM pg_stat_progress_create_index"
+            metrics:
+              - { metric_name: postgresql.index.build.progress, value_column: p, attribute_columns: [idx], data_type: gauge, value_type: double, unit: "1" }
+
+    connectors:
+      # Postgres does not count refusals or cancelled statements; its log does
+      count/postgres:
+        logs:
+          postgresql.connection.rejected:
+            description: Connections refused because Postgres was at its connection limit
+            conditions: ['IsMatch(body, "sorry, too many clients already")']
+            attributes: [{ key: reason, default_value: too_many_clients }]
+          postgresql.statement.timeouts:
+            description: Statements cancelled by the statement timeout
+            conditions: ['IsMatch(body, "canceling statement due to statement timeout")']
 
     processors:
+      deltatocumulative: {}
+      # ---- Postgres log lines
+      transform/pglogs:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(severity_text, "ERROR") where IsMatch(body, "^(ERROR|FATAL|PANIC):")
+              - set(severity_number, SEVERITY_NUMBER_ERROR) where IsMatch(body, "^(ERROR|FATAL|PANIC):")
+              - set(severity_text, "WARN") where IsMatch(body, "^WARNING:")
+              - set(severity_number, SEVERITY_NUMBER_WARN) where IsMatch(body, "^WARNING:")
+              - set(severity_text, "INFO") where severity_text == ""
+              - set(severity_number, SEVERITY_NUMBER_INFO) where severity_number == 0
+              - delete_key(attributes, "log.file.path")
+              - delete_key(attributes, "log.iostream")
+              - delete_key(attributes, "log.file.name")
+              - set(observed_time_unix_nano, 0)
+              - delete_key(attributes, "logtag")
+              - delete_key(attributes, "time")
+          - context: resource
+            statements:
+              - keep_keys(attributes, [])
+              - set(attributes["service.name"], "postgres")
+              - set(attributes["service.instance.id"], "postgres-0")
       memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }
       batch: {}
 
@@ -69,7 +168,7 @@ data:
         error_mode: ignore
         metrics:
           metric:
-            - 'not IsMatch(name, "^(container\\.memory\\.working_set|container\\.cpu\\.usage|k8s\\.container\\.memory_limit|k8s\\.container\\.restarts|k8s\\.deployment\\.desired|k8s\\.deployment\\.available)$")'
+            - 'not IsMatch(name, "^(k8s\\.container\\.cpu_limit_utilization|container\\.memory\\.working_set|container\\.cpu\\.usage|k8s\\.container\\.memory_limit|k8s\\.container\\.restarts|k8s\\.deployment\\.desired|k8s\\.deployment\\.available)$")'
             - 'resource.attributes["k8s.namespace.name"] != "wintergear"'
             - 'resource.attributes["k8s.pod.name"] != nil and not IsMatch(resource.attributes["k8s.pod.name"], "^(shop-api|postgres|pgbouncer|redis)-")'
             - 'resource.attributes["k8s.deployment.name"] != nil and resource.attributes["k8s.deployment.name"] != "shop-api"'
@@ -96,6 +195,93 @@ data:
               # deployment-level series come from one instance per deployment
               - set(attributes["service.name"], attributes["k8s.deployment.name"]) where attributes["k8s.deployment.name"] != nil and attributes["k8s.pod.name"] == nil
               - set(attributes["service.instance.id"], Concat([attributes["k8s.deployment.name"], "deployment"], "-")) where attributes["k8s.deployment.name"] != nil and attributes["k8s.pod.name"] == nil
+      # series from the Postgres receivers: catalogue attribute names, service identity of the single pod
+      transform/postgres:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              # the receiver puts database, table and index on the resource; the catalogue wants them on the data point
+              - set(attributes["db.namespace"], "shop") where resource.attributes["postgresql.database.name"] != nil or metric.name == "postgresql.rows.scanned"
+              - set(attributes["db.collection.name"], resource.attributes["postgresql.table.name"]) where resource.attributes["postgresql.table.name"] != nil
+              - set(attributes["postgresql.index.name"], resource.attributes["postgresql.index.name"]) where resource.attributes["postgresql.index.name"] != nil
+              - set(attributes["db.collection.name"], attributes["rel"]) where attributes["rel"] != nil
+              - delete_key(attributes, "rel")
+              - set(attributes["postgresql.state"], attributes["state"]) where attributes["state"] != nil
+              - delete_key(attributes, "state")
+              - set(attributes["postgresql.lock.mode"], attributes["mode"]) where attributes["mode"] != nil
+              - delete_key(attributes, "mode")
+              - set(attributes["postgresql.index.name"], attributes["idx"]) where attributes["idx"] != nil
+              - delete_key(attributes, "idx")
+          - context: resource
+            statements:
+              - set(attributes["service.name"], "postgres")
+              - set(attributes["service.instance.id"], "postgres-0")
+              - delete_key(attributes, "postgresql.database.name")
+              - delete_key(attributes, "postgresql.table.name")
+              - delete_key(attributes, "postgresql.index.name")
+      # the database's CPU: its container's usage as a share of its CPU limit
+      transform/pgcpu:
+        error_mode: ignore
+        metric_statements:
+          - context: metric
+            statements:
+              - set(name, "system.cpu.utilization") where name == "k8s.container.cpu_limit_utilization" and resource.attributes["k8s.container.name"] == "postgres"
+      filter/shopcpu:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'name == "k8s.container.cpu_limit_utilization"'
+      filter/postgres:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'not IsMatch(name, "^postgresql\\.(backends|connection\\.max|activity\\.count|lock\\.waits|sequential_scans|index\\.scans|rows\\.scanned|operations|commits|rollbacks|index\\.build\\.progress)$")'
+      transform/pgcount:
+        error_mode: ignore
+        metric_statements:
+          - context: metric
+            statements:
+              - set(unit, "{connection}") where name == "postgresql.connection.rejected"
+              - set(unit, "{statement}") where name == "postgresql.statement.timeouts"
+      filter/pgbouncer:
+        error_mode: ignore
+        metrics:
+          datapoint:
+            - 'attributes["database"] == "pgbouncer"'
+      transform/pgbouncer:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - delete_key(attributes, "database")
+          - context: resource
+            statements:
+              - set(attributes["service.name"], "pgbouncer")
+              - set(attributes["service.instance.id"], "pgbouncer-0")
+      transform/pbnlogs:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(severity_text, "ERROR") where IsMatch(body, " (ERROR|FATAL) ")
+              - set(severity_number, SEVERITY_NUMBER_ERROR) where IsMatch(body, " (ERROR|FATAL) ")
+              - set(severity_text, "WARN") where IsMatch(body, " WARNING ")
+              - set(severity_number, SEVERITY_NUMBER_WARN) where IsMatch(body, " WARNING ")
+              - set(severity_text, "INFO") where severity_text == ""
+              - set(severity_number, SEVERITY_NUMBER_INFO) where severity_number == 0
+              - replace_pattern(body, "^\\d{4}-\\d\\d-\\d\\d \\S+ \\S+ \\[\\d+\\] (LOG|WARNING|ERROR|FATAL|NOISE) ", "")
+              - delete_key(attributes, "log.file.path")
+              - delete_key(attributes, "log.iostream")
+              - delete_key(attributes, "log.file.name")
+              - delete_key(attributes, "logtag")
+              - delete_key(attributes, "time")
+              - set(observed_time_unix_nano, 0)
+          - context: resource
+            statements:
+              - keep_keys(attributes, [])
+              - set(attributes["service.name"], "pgbouncer")
+              - set(attributes["service.instance.id"], "pgbouncer-0")
       transform/scope:
         error_mode: ignore
         metric_statements:
@@ -255,7 +441,27 @@ data:
           exporters: [otlp_http/stack]
         metrics/cluster:
           receivers: [kubelet_stats, k8s_cluster]
-          processors: [memory_limiter, k8s_attributes, filter/cluster, transform/cluster, transform/scope, resource/common, resource/cleanup, batch]
+          processors: [memory_limiter, k8s_attributes, filter/cluster, transform/cluster, transform/pgcpu, filter/shopcpu, transform/scope, resource/common, resource/cleanup, batch]
+          exporters: [otlp_http/stack]
+        metrics/postgres:
+          receivers: [postgresql, sql_query]
+          processors: [memory_limiter, filter/postgres, transform/postgres, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        logs/postgres:
+          receivers: [filelog/postgres]
+          processors: [memory_limiter, transform/pglogs, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack, count/postgres]
+        metrics/postgres-logs:
+          receivers: [count/postgres]
+          processors: [memory_limiter, deltatocumulative, transform/pgcount, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        metrics/pgbouncer:
+          receivers: [sql_query/pgbouncer]
+          processors: [memory_limiter, filter/pgbouncer, transform/pgbouncer, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        logs/pgbouncer:
+          receivers: [filelog/pgbouncer]
+          processors: [memory_limiter, transform/pbnlogs, transform/scope, resource/common, batch]
           exporters: [otlp_http/stack]
         logs/events:
           receivers: [k8s_objects/events]
@@ -280,13 +486,16 @@ spec:
       containers:
         - name: otel-agent
           image: @@OTEL_AGENT_IMAGE@@
-          args: ["--config=/etc/otel/config.yaml"]
+          args: ["--config=/etc/otel/config.yaml", "--feature-gates=receiver.postgresql.separateSchemaAttr"]
+          securityContext: { runAsUser: 0 }
           env:
             - { name: K8S_HOST_IP, valueFrom: { fieldRef: { fieldPath: status.hostIP } } }
             - { name: LAB_RUN_ID, value: "none" }
-          volumeMounts: [{ name: config, mountPath: /etc/otel }]
+          volumeMounts: [{ name: config, mountPath: /etc/otel }, { name: podlogs, mountPath: /var/log/pods, readOnly: true }]
           resources: { limits: { memory: 256Mi } }
-      volumes: [{ name: config, configMap: { name: otel-agent } }]
+      volumes:
+        - { name: config, configMap: { name: otel-agent } }
+        - { name: podlogs, hostPath: { path: /var/log/pods } }
 ---
 apiVersion: v1
 kind: Service

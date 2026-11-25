@@ -28,6 +28,7 @@
     "real:down": "node server/scripts/real.mjs down",
     "real:status": "node server/scripts/real.mjs status",
     "real:smoke": "node server/scripts/real-smoke.mjs",
+    "real:smoke:mech": "node server/scripts/real-smoke-mech.mjs",
     "game:up": "node server/scripts/game.mjs up",
     "game:down": "node server/scripts/game.mjs down",
     "game:dev": "node --watch server/controller/main.ts",

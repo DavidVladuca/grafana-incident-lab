@@ -116,7 +116,7 @@ async function up() {
   console.log('Loading images into the cluster ...');
   for (const image of images) cluster.loadImage(image);
   if (process.argv.includes('--reset')) {
-    cluster.kubectl(['-n', 'wintergear', 'delete', 'deployment/shop-api', 'configmap/shop-api-config', '--ignore-not-found']);
+    cluster.kubectl(['-n', 'wintergear', 'delete', 'deployment/shop-api', 'configmap/shop-api-config', 'statefulset/pgbouncer', 'configmap/pgbouncer-config', '--ignore-not-found']);
     cluster.kubectl(['-n', 'lab-system', 'delete', 'deployment/k6', '--ignore-not-found']);
   }
   console.log('Deploying ...');

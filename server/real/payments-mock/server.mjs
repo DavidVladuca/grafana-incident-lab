@@ -5,6 +5,7 @@ import http from 'node:http';
 const CAL = { medianMs: 160, sigma: 0.32, minMs: 60, maxMs: 2500, baseErrorRate: 0.002, declineRate: 0.012 };
 let chaos = { tailLatencyMs: null, errorRate: 0 };
 const seen = new Map(); // idempotency key -> response, so a repeated key is not charged twice
+const ledger = new Map(); // checkout id -> number of times this provider charged it
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
@@ -22,6 +23,12 @@ http.createServer(async (req, res) => {
   const path = (req.url ?? '/').split('?')[0];
   try {
     if (req.method === 'GET' && path === '/healthz') return json(res, 200, { ok: true });
+    if (req.method === 'GET' && path === '/ledger') return json(res, 200, Object.fromEntries(ledger));
+    if (req.method === 'DELETE' && path === '/ledger') {
+      ledger.clear();
+      seen.clear();
+      return json(res, 200, { ok: true });
+    }
     if (path === '/chaos') {
       if (req.method === 'PUT') chaos = await readJson(req);
       return json(res, 200, chaos);
@@ -34,6 +41,8 @@ http.createServer(async (req, res) => {
       await sleep(ms);
       if (Math.random() < CAL.baseErrorRate + (chaos.errorRate ?? 0)) return json(res, 503, { error: 'unavailable' });
       if (Math.random() < CAL.declineRate) return json(res, 402, { error: 'declined' });
+      const checkout = req.headers['x-checkout-id'];
+      if (checkout) ledger.set(checkout, (ledger.get(checkout) ?? 0) + 1);
       const out = { authorized: true, id: Math.random().toString(36).slice(2) };
       if (key) seen.set(key, out);
       return json(res, 200, out);
