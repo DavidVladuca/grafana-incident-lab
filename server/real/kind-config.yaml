@@ -1,0 +1,10 @@
+# The cluster the game's real backend runs on. The pinned node image is passed by real.mjs (KIND_NODE_IMAGE).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # lab-operator's control API (NodePort 30410) on the host, loopback only
+      - containerPort: 30410
+        hostPort: 4410
+        listenAddress: 127.0.0.1

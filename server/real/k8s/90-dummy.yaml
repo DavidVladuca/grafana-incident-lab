@@ -1,0 +1,15 @@
+# Item 2 check only (real:up --dummy): a stand-in for shop-api that really allocates memory, to see Kubernetes metrics and events in Grafana.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: shop-api, namespace: wintergear }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: shop-api } }
+  template:
+    metadata: { labels: { app: shop-api, version: "2026.11.2" } }
+    spec:
+      containers:
+        - name: shop-api
+          image: @@REAL_NODE_IMAGE@@
+          command: ["node", "-e", "const a=[];setInterval(()=>a.push(Buffer.alloc(2*1024*1024,1)),1000)"]
+          resources: { limits: { memory: 128Mi } }

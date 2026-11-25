@@ -1,0 +1,282 @@
+# In-cluster collector ("otel-agent", namespace lab-system, never visible to players). Collects Kubernetes metrics and events
+# of namespace wintergear only, adds the run's resource attributes to everything, and forwards OTLP to the Compose collector.
+# Double-at placeholders are replaced by real.mjs from server/.env; ${env:NAME} is the collector's own syntax.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: otel-agent, namespace: lab-system }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: otel-agent }
+rules:
+  - apiGroups: [""]
+    resources: [pods, namespaces, nodes, events, services, replicationcontrollers, resourcequotas, nodes/stats, nodes/proxy, nodes/metrics]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets, deployments, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: otel-agent }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: otel-agent }
+subjects: [{ kind: ServiceAccount, name: otel-agent, namespace: lab-system }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: otel-agent, namespace: lab-system }
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          http: { endpoint: 0.0.0.0:4318 }
+          grpc: { endpoint: 0.0.0.0:4317 }
+      kubelet_stats:
+        collection_interval: 10s
+        auth_type: serviceAccount
+        endpoint: https://${env:K8S_HOST_IP}:10250
+        insecure_skip_verify: true
+        metric_groups: [container]
+      k8s_cluster:
+        collection_interval: 10s
+        namespaces: [wintergear]
+        node_conditions_to_report: []
+      k8s_objects/events:
+        objects:
+          - { name: events, mode: watch, namespaces: [wintergear] }
+          # the kernel's out-of-memory kill is reported against the node, in namespace default
+          - { name: events, mode: watch, namespaces: [default], field_selector: "reason=OOMKilling" }
+      k8s_objects/pods:
+        objects:
+          - { name: pods, mode: watch, namespaces: [wintergear] }
+
+    processors:
+      memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }
+      batch: {}
+
+      # ---- metrics from the cluster: keep what the catalogue lists, only for the shop's own pods
+      filter/cluster:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'not IsMatch(name, "^(container\\.memory\\.working_set|container\\.cpu\\.usage|k8s\\.container\\.memory_limit|k8s\\.container\\.restarts|k8s\\.deployment\\.desired|k8s\\.deployment\\.available)$")'
+            - 'resource.attributes["k8s.namespace.name"] != "wintergear"'
+            - 'resource.attributes["k8s.pod.name"] != nil and not IsMatch(resource.attributes["k8s.pod.name"], "^(shop-api|postgres|pgbouncer|redis)-")'
+            - 'resource.attributes["k8s.deployment.name"] != nil and resource.attributes["k8s.deployment.name"] != "shop-api"'
+      k8s_attributes:
+        auth_type: serviceAccount
+        passthrough: false
+        filter: { namespace: wintergear }
+        pod_association:
+          - sources: [{ from: resource_attribute, name: k8s.pod.uid }]
+          - sources: [{ from: connection }]
+        extract:
+          metadata: [k8s.pod.name, k8s.namespace.name, k8s.deployment.name, k8s.container.name]
+          labels:
+            - { tag_name: service.version, key: version, from: pod }
+            - { tag_name: k8s.pod.label.version, key: version, from: pod }
+      transform/cluster:
+        error_mode: ignore
+        metric_statements:
+          - context: resource
+            statements:
+              # container-level series: the container name is the service name, the pod name the instance
+              - set(attributes["service.name"], attributes["k8s.container.name"]) where attributes["k8s.container.name"] != nil
+              - set(attributes["service.instance.id"], attributes["k8s.pod.name"]) where attributes["k8s.pod.name"] != nil
+              # deployment-level series come from one instance per deployment
+              - set(attributes["service.name"], attributes["k8s.deployment.name"]) where attributes["k8s.deployment.name"] != nil and attributes["k8s.pod.name"] == nil
+              - set(attributes["service.instance.id"], Concat([attributes["k8s.deployment.name"], "deployment"], "-")) where attributes["k8s.deployment.name"] != nil and attributes["k8s.pod.name"] == nil
+      transform/scope:
+        error_mode: ignore
+        metric_statements:
+          - context: scope
+            statements:
+              - set(name, "shop")
+              - set(version, "")
+        log_statements:
+          - context: scope
+            statements:
+              - set(name, "shop")
+              - set(version, "")
+        trace_statements:
+          - context: scope
+            statements:
+              - set(name, "shop")
+              - set(version, "")
+      resource/common:
+        attributes:
+          - { key: service.namespace, value: wintergear, action: upsert }
+          - { key: deployment.environment.name, value: production, action: upsert }
+          - { key: cloud.region, value: eu-west-1, action: upsert }
+          - { key: lab.run_id, value: "${env:LAB_RUN_ID}", action: upsert }
+      resource/cleanup:
+        attributes:
+          - { key: k8s.node.name, action: delete }
+          - { key: k8s.pod.uid, action: delete }
+          - { key: k8s.deployment.uid, action: delete }
+          - { key: k8s.replicaset.uid, action: delete }
+          - { key: container.id, action: delete }
+          - { key: k8s.container.id, action: delete }
+          - { key: container.image.name, action: delete }
+          - { key: container.image.tag, action: delete }
+
+      # ---- Kubernetes events -> log lines of service k8s-events
+      transform/events:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(attributes["k8s.event.reason"], body["object"]["reason"])
+              - set(attributes["k8s.event.type"], body["object"]["type"])
+              - set(attributes["k8s.object.kind"], body["object"]["involvedObject"]["kind"])
+              - set(attributes["k8s.object.name"], body["object"]["involvedObject"]["name"])
+              - set(attributes["k8s.namespace.name"], "wintergear")
+              - set(resource.attributes["k8s.pod.uid"], body["object"]["involvedObject"]["uid"]) where body["object"]["involvedObject"]["kind"] == "Pod"
+              - set(severity_text, "WARN") where body["object"]["type"] == "Warning"
+              - set(severity_number, SEVERITY_NUMBER_WARN) where body["object"]["type"] == "Warning"
+              - set(severity_text, "INFO") where body["object"]["type"] != "Warning"
+              - set(severity_number, SEVERITY_NUMBER_INFO) where body["object"]["type"] != "Warning"
+              - set(body, body["object"]["message"])
+              - set(observed_time_unix_nano, 0)
+              - delete_key(attributes, "event.name")
+              - delete_key(attributes, "event.domain")
+              - delete_key(attributes, "k8s.resource.name")
+      # repeated updates of the same pod make identical lines (same time, body and labels); Loki keeps one
+      # ---- a container's out-of-memory kill, read from the pod's status (Kubernetes reports it there, not as an event)
+      transform/oom:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(attributes["k8s.pod.name"], body["object"]["metadata"]["name"])
+              - set(attributes["k8s.container.name"], body["object"]["status"]["containerStatuses"][0]["name"])
+              - set(attributes["oom.reason"], body["object"]["status"]["containerStatuses"][0]["lastState"]["terminated"]["reason"])
+              - set(attributes["oom.finished"], body["object"]["status"]["containerStatuses"][0]["lastState"]["terminated"]["finishedAt"])
+              - set(attributes["oom.exit"], body["object"]["status"]["containerStatuses"][0]["lastState"]["terminated"]["exitCode"])
+              - set(attributes["oom.limit"], body["object"]["spec"]["containers"][0]["resources"]["limits"]["memory"])
+              - set(resource.attributes["k8s.pod.uid"], body["object"]["metadata"]["uid"])
+              - delete_key(attributes, "event.name")
+              - delete_key(attributes, "event.domain")
+              - delete_key(attributes, "k8s.resource.name")
+      filter/oom:
+        error_mode: ignore
+        logs:
+          log_record:
+            - 'attributes["oom.reason"] != "OOMKilled"'
+            # only updates that follow the kill closely; later updates of the same pod repeat the old state
+            - 'Now() - Time(attributes["oom.finished"], "%Y-%m-%dT%H:%M:%SZ") > Duration("40s")'
+      transform/oom2:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(attributes["k8s.event.reason"], "OOMKilled")
+              - set(attributes["k8s.event.type"], "Warning")
+              - set(attributes["k8s.object.kind"], "Pod")
+              - set(attributes["k8s.object.name"], attributes["k8s.pod.name"])
+              - set(attributes["k8s.namespace.name"], "wintergear")
+              - set(severity_text, "WARN")
+              - set(severity_number, SEVERITY_NUMBER_WARN)
+              - set(time, Time(attributes["oom.finished"], "%Y-%m-%dT%H:%M:%SZ"))
+              - set(observed_time_unix_nano, 0)
+              - set(body, Concat(["Container ", attributes["k8s.container.name"], " was OOMKilled (exit code ", Format("%d", [attributes["oom.exit"]]), "), memory limit ", attributes["oom.limit"]], ""))
+              - delete_key(attributes, "oom.reason")
+              - delete_key(attributes, "oom.finished")
+              - delete_key(attributes, "oom.exit")
+              - delete_key(attributes, "oom.limit")
+              - delete_key(attributes, "k8s.pod.name")
+              - delete_key(attributes, "k8s.container.name")
+      transform/events-version:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(attributes["k8s.pod.label.version"], resource.attributes["k8s.pod.label.version"]) where resource.attributes["k8s.pod.label.version"] != nil
+      transform/events-source:
+        error_mode: ignore
+        log_statements:
+          - context: resource
+            statements:
+              - delete_key(attributes, "k8s.pod.label.version")
+              - delete_key(attributes, "k8s.pod.uid")
+              - delete_key(attributes, "k8s.pod.name")
+              - delete_key(attributes, "k8s.namespace.name")
+              - delete_key(attributes, "k8s.deployment.name")
+              - delete_key(attributes, "k8s.container.name")
+              - set(attributes["service.name"], "k8s-events")
+              - set(attributes["service.instance.id"], "event-exporter-0")
+              - set(attributes["service.version"], "1.31.4")
+
+    exporters:
+      otlp_http/stack:
+        endpoint: http://otel-collector:4318
+        tls: { insecure: true }
+        retry_on_failure: { enabled: true, max_elapsed_time: 60s }
+
+    service:
+      telemetry:
+        metrics: { level: none }
+        logs: { level: warn }
+      pipelines:
+        # the shop's own telemetry arrives over OTLP and only gets the run's attributes
+        metrics/app:
+          receivers: [otlp]
+          processors: [memory_limiter, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        logs/app:
+          receivers: [otlp]
+          processors: [memory_limiter, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        traces/app:
+          receivers: [otlp]
+          processors: [memory_limiter, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        metrics/cluster:
+          receivers: [kubelet_stats, k8s_cluster]
+          processors: [memory_limiter, k8s_attributes, filter/cluster, transform/cluster, transform/scope, resource/common, resource/cleanup, batch]
+          exporters: [otlp_http/stack]
+        logs/events:
+          receivers: [k8s_objects/events]
+          processors: [memory_limiter, transform/events, k8s_attributes, transform/events-version, transform/events-source, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+        logs/oom:
+          receivers: [k8s_objects/pods]
+          processors: [memory_limiter, transform/oom, filter/oom, transform/oom2, k8s_attributes, transform/events-version, transform/events-source, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: otel-agent, namespace: lab-system }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: otel-agent } }
+  template:
+    metadata: { labels: { app: otel-agent }, annotations: { config-hash: "@@CONTENT_HASH@@" } }
+    spec:
+      serviceAccountName: otel-agent
+      containers:
+        - name: otel-agent
+          image: @@OTEL_AGENT_IMAGE@@
+          args: ["--config=/etc/otel/config.yaml"]
+          env:
+            - { name: K8S_HOST_IP, valueFrom: { fieldRef: { fieldPath: status.hostIP } } }
+            - { name: LAB_RUN_ID, value: "none" }
+          volumeMounts: [{ name: config, mountPath: /etc/otel }]
+          resources: { limits: { memory: 256Mi } }
+      volumes: [{ name: config, configMap: { name: otel-agent } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: otel-agent, namespace: lab-system }
+spec: { selector: { app: otel-agent }, ports: [{ name: http, port: 4318 }, { name: grpc, port: 4317 }] }

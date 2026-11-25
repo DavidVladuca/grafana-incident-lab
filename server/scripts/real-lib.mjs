@@ -96,11 +96,11 @@ export class Cluster {
   get nodeContainer() {
     return `${this.name}-control-plane`;
   }
-  create(configYaml, nodeImage) {
+  create(configYaml, nodeImage, network) {
     mkdirSync(join(toolsDir), { recursive: true });
     const cfg = join(toolsDir, `kind-${this.name}.yaml`);
     writeFileSync(cfg, configYaml);
-    const r = run(this.kind, ['create', 'cluster', '--name', this.name, '--image', nodeImage, '--config', cfg, '--wait', '120s']);
+    const r = run(this.kind, ['create', 'cluster', '--name', this.name, '--image', nodeImage, '--config', cfg, '--wait', '120s'], network ? { env: { ...process.env, KIND_EXPERIMENTAL_DOCKER_NETWORK: network } } : {});
     if (r.code !== 0) throw new Error(`kind create cluster failed:\n${r.err}${r.out}`);
   }
   delete() {
