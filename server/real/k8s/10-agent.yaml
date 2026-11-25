@@ -142,6 +142,10 @@ data:
               - set(attributes["k8s.object.name"], body["object"]["involvedObject"]["name"])
               - set(attributes["k8s.namespace.name"], "wintergear")
               - set(resource.attributes["k8s.pod.uid"], body["object"]["involvedObject"]["uid"]) where body["object"]["involvedObject"]["kind"] == "Pod"
+              # the event happened when Kubernetes says it did, not when the collector saw it (a restarted watch replays old events)
+              - set(time, Time(body["object"]["eventTime"], "%Y-%m-%dT%H:%M:%S.%fZ")) where body["object"]["eventTime"] != nil
+              - set(time, Time(body["object"]["firstTimestamp"], "%Y-%m-%dT%H:%M:%SZ")) where body["object"]["firstTimestamp"] != nil
+              - set(time, Time(body["object"]["lastTimestamp"], "%Y-%m-%dT%H:%M:%SZ")) where body["object"]["lastTimestamp"] != nil
               - set(severity_text, "WARN") where body["object"]["type"] == "Warning"
               - set(severity_number, SEVERITY_NUMBER_WARN) where body["object"]["type"] == "Warning"
               - set(severity_text, "INFO") where body["object"]["type"] != "Warning"
@@ -155,6 +159,12 @@ data:
               - delete_key(attributes, "k8s.resource.name")
       # repeated updates of the same pod make identical lines (same time, body and labels); Loki keeps one
       # ---- a container's out-of-memory kill, read from the pod's status (Kubernetes reports it there, not as an event)
+      # events of an earlier run (or from before the collector started) are not this run's events
+      filter/events-old:
+        error_mode: ignore
+        logs:
+          log_record:
+            - 'Now() - time > Duration("90s")'
       transform/oom:
         error_mode: ignore
         log_statements:
@@ -249,7 +259,7 @@ data:
           exporters: [otlp_http/stack]
         logs/events:
           receivers: [k8s_objects/events]
-          processors: [memory_limiter, transform/events, k8s_attributes, transform/events-version, transform/events-source, transform/scope, resource/common, batch]
+          processors: [memory_limiter, transform/events, filter/events-old, k8s_attributes, transform/events-version, transform/events-source, transform/scope, resource/common, batch]
           exporters: [otlp_http/stack]
         logs/oom:
           receivers: [k8s_objects/pods]

@@ -113,8 +113,11 @@ if (deployedAt && !onlyRollback) {
   }, 120000);
   record('traffic is the generator\'s mix at x1: about 400 req/s, about 20 checkouts/s', traffic.ok, traffic.detail);
 
-  const dbp95 = Number((await q(`histogram_quantile(0.95, sum by (le) (rate(db_client_operation_duration_seconds_bucket{lab_run_id="${runId}",db_operation_name="SELECT"}[1m])))`))[0]?.value[1] ?? NaN);
-  record('database latency is normal while the leak builds (SELECT p95 under 100 ms)', dbp95 < 0.1, `p95 ${(dbp95 * 1000).toFixed(1)} ms`);
+  const dbp95 = await poll(async () => {
+    const v = Number((await q(`histogram_quantile(0.95, sum by (le) (rate(db_client_operation_duration_seconds_bucket{lab_run_id="${runId}",db_operation_name="SELECT"}[1m])))`))[0]?.value[1] ?? NaN);
+    return { ok: v < 0.1, detail: `p95 ${(v * 1000).toFixed(1)} ms` };
+  }, 150000); // the fresh database is busy for a minute (autovacuum analyses it, buffers are cold)
+  record('database latency is normal while the leak builds (SELECT p95 under 100 ms)', dbp95.ok, dbp95.detail);
 
   // exemplar -> trace
   const ex = await poll(async () => {
