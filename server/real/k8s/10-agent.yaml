@@ -124,6 +124,17 @@ data:
               - { metric_name: postgresql.index.build.progress, value_column: p, attribute_columns: [idx], data_type: gauge, value_type: double, unit: "1" }
 
     connectors:
+      # lock waits: Postgres logs "process N acquired ShareLock on transaction X after 2345.1 ms" once a wait is over (log_lock_waits)
+      signaltometrics:
+        logs:
+          - name: postgresql.lock.wait_time
+            description: Time statements waited for a lock
+            unit: s
+            conditions: ['IsMatch(body, "acquired \\w+ on .* after [0-9.]+ ms")']
+            attributes: [{ key: db.collection.name, default_value: inventory }]
+            histogram:
+              buckets: [0.001, 0.01, 0.1, 0.5, 1, 2, 5, 10, 30]
+              value: Double(ExtractPatterns(body, "after (?P<ms>[0-9.]+) ms")["ms"]) / 1000.0
       # Postgres does not count refusals or cancelled statements; its log does
       count/postgres:
         logs:
@@ -143,6 +154,7 @@ data:
         log_statements:
           - context: log
             statements:
+              - set(attributes["db.collection.name"], Coalesce([ExtractPatterns(body, "relation \"(?P<t>[a-z_]+)\"")["t"], "inventory"])) where IsMatch(body, "acquired \\w+ on ")
               - set(severity_text, "ERROR") where IsMatch(body, "^(ERROR|FATAL|PANIC):")
               - set(severity_number, SEVERITY_NUMBER_ERROR) where IsMatch(body, "^(ERROR|FATAL|PANIC):")
               - set(severity_text, "WARN") where IsMatch(body, "^WARNING:")
@@ -450,7 +462,11 @@ data:
         logs/postgres:
           receivers: [filelog/postgres]
           processors: [memory_limiter, transform/pglogs, transform/scope, resource/common, batch]
-          exporters: [otlp_http/stack, count/postgres]
+          exporters: [otlp_http/stack, count/postgres, signaltometrics]
+        metrics/postgres-locks:
+          receivers: [signaltometrics]
+          processors: [memory_limiter, deltatocumulative, transform/scope, resource/common, batch]
+          exporters: [otlp_http/stack]
         metrics/postgres-logs:
           receivers: [count/postgres]
           processors: [memory_limiter, deltatocumulative, transform/pgcount, transform/scope, resource/common, batch]

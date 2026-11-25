@@ -118,6 +118,12 @@ if (up.ok) {
     return { ok: idle >= 15 && p95 > 3, detail: `idle in transaction ${idle}, checkout p95 ${p95.toFixed(1)} s` };
   }, 180000);
   record('a slow provider with the payment inside the transaction piles up idle-in-transaction sessions', convoy.ok, convoy.detail);
+  const waits = await poll(async () => {
+    const n = await val(`sum(postgresql_lock_wait_time_seconds_count{${L}})`);
+    const st = await val(`sum(postgresql_statement_timeouts_total{${L}})`);
+    return { ok: n > 0 && st > 0, detail: `${n} lock waits recorded, ${st} cancelled statements` };
+  }, 120000);
+  record('lock waits and cancelled statements are counted from the Postgres log', waits.ok, waits.detail);
   await apply({ paymentFlow: 'short-transaction', paymentGuard: 'timeout+breaker', paymentIdempotency: true });
   const guard = await poll(async () => {
     const br = await val(`max(shop_payment_circuit_breaker_state{${L}})`);
