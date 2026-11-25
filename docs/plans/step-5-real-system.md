@@ -1,0 +1,173 @@
+# Step 5 — Real system: WinterGear on Kubernetes with k6 traffic
+
+Goal: a second backend for the game in which every fault and every fix is real. A real Node shop API with a real memory leak runs in real pods with real memory limits; a real PostgreSQL holds real row locks and refuses real connections; a mock payment provider really slows down; k6 sends real traffic. The metrics, logs and traces come from standard instrumentation and collector receivers, not from a model. The design asks for exactly this: "All fault and fix effects must come from real simulated application behavior" (`designMeta.rules`).
+
+The generator from step 2 stays. Both backends implement the **same control API** (`POST /run`, `GET`/`PUT /state`, `PUT /scenario`, presets, `settled`), so the controller, the lab UI, the dashboards and the customer view work with either one without changes. The generator remains the fast, deterministic backend for development and tests; the real system is the full-fidelity backend for play sessions and for checking that the model tells the truth.
+
+Step 5 does **not** change the game logic, the tree, scoring, the lab UI or the player dashboards. It only adds a backend, and fixes the generator or the catalogue where the real system shows they were wrong.
+
+## Definition of done
+
+- [ ] `npm run real:up` creates a local Kubernetes cluster, deploys WinterGear and its load generator, and connects the cluster's telemetry to the step 1 stack. `npm run lab:up -- --backend real` starts a game against it; `--backend sim` (the default) keeps today's behaviour.
+- [ ] The real backend implements the control API exactly as `telemetry-sim` does (same paths, bodies, validation errors, `settled` semantics). A contract test runs the same requests against both backends.
+- [ ] All 18 `SystemState` fields and all 22 actions are real operations on the cluster, the database or the load generator, as listed in *How each state field becomes real*. Nothing is faked with a flag that only changes telemetry.
+- [ ] Every metric, log and span in `docs/telemetry-conventions.md` is emitted by the real system with the same name, unit and labels, or the catalogue is corrected (with the generator) and the change is recorded.
+- [ ] The live evidence suite (the 17 evidence descriptions written as PromQL, LogQL and TraceQL checks) passes against the real backend, and still passes against the generator.
+- [ ] A parity report puts the key numbers of both backends side by side for every evidence node (time to first OOM, pool wait, seq-scan latency, lock waits, payment span lengths, error ratios), and the calibration targets from step 2 hold on the real system within the stated tolerances.
+- [ ] The live giveaway scan finds no internal release ID, node ID, fault flag or forbidden word in any Prometheus label value, Loki stream or Tempo attribute of a real run, including Kubernetes events, image names, pod labels and Postgres logs.
+- [ ] Nothing from the lab's own machinery (operator, load generator, cluster collector) is visible to players: no pods, events, logs or metrics from the `lab-system` namespace reach the stack.
+- [ ] One full game played in the browser against the real backend along the Resilient path, plus one along an Outage path, with screenshots of Grafana during each incident.
+- [ ] `npm run real:smoke` passes, and `npm run build`, `npm test`, `npm run obs:smoke`, `npm run sim:smoke` still pass.
+
+## Where it fits
+
+```
+ lab UI ──▶ game-controller ──(control API)──▶ telemetry-sim :4400    (backend "sim", unchanged)
+                             └─(control API)──▶ lab-operator  :4410   (backend "real", new)
+                                                     │ Kubernetes API, SQL, admin endpoints
+                     ┌───────────────── kind cluster ┴───────────────────────────────┐
+                     │ namespace wintergear (what players see)                         │
+                     │   shop-api ×N ── pgbouncer? ── postgres     redis?              │
+                     │      └─ payments-primary.example / payments-secondary.example  │
+                     │ namespace lab-system (never visible)                            │
+                     │   lab-operator · k6 · otel-agent (k8s + kubelet + logs + SQL)   │
+                     └──────────────────────────────┬──────────────────────────────────┘
+                                                    │ OTLP
+                                                    ▼
+                                    otel-collector (step 1, Compose) ──▶ Prometheus · Loki · Tempo
+```
+
+## Key decisions
+
+| Decision | Reason |
+|---|---|
+| **Run WinterGear on a real local Kubernetes cluster (kind)**, with the observability stack staying in Compose. | The design's world is Kubernetes: pods, rolling deploys, OOMKilled, memory limits, replicas, a CronJob restart. A real cluster gives all of these for free, with real events, and the catalogue's `k8s.*` and `container.*` metrics come from the collector's standard `k8s_cluster`, `kubeletstats` and `k8sobjects` receivers. Faking Kubernetes on Compose would mean writing a second simulator. |
+| **The real backend is a new service, `lab-operator`, that implements `telemetry-sim`'s control API.** It reconciles a `SystemState` into the cluster. | The controller and everything after it stay untouched; switching backends is one URL. The control API becomes a written contract (`docs/backend-api.md`), tested against both. |
+| **Both backends stay.** `sim` is the default for development, tests and quick games; `real` is for full-fidelity sessions and for calibrating the model. | Real runs are slow (real index builds, real rollouts) and need a lot of memory. The generator's evidence tests run in seconds without Docker. |
+| **One shop-api code base, four release images.** Each release is an image built from the same code with its behaviour baked in at build time, **tagged with its display version** (`wintergear/shop-api:2026.11.2`). | A release change is a real image rollout with a new ReplicaSet, and Kubernetes events read `Pulling image "wintergear/shop-api:2026.11.2"`, which is realistic and gives nothing away. An env var such as `RELEASE=new-leaky` would leak through the pod spec. |
+| **shop-api is Node 24 with OpenTelemetry auto-instrumentation** (HTTP, `pg`, Redis, `undici`) plus runtime metrics and a few manual instruments for `shop.*`. | The catalogue already uses Node runtime names (`v8js.*`, `nodejs.eventloop.*`), and auto-instrumentation produces the semantic-convention HTTP and DB telemetry the dashboards query. |
+| **Postgres telemetry from the collector**: the `postgresql` receiver for its standard metrics, the `sqlquery` receiver for the ones it lacks (activity by state, lock waits, index build progress, rows scanned), and log-derived counters (the `count` connector on Postgres logs) for refused connections and statement timeouts. | Postgres doesn't count refusals or timeouts itself; its logs do. All names stay those of the catalogue. |
+| **No backfill on the real system; a warm-up instead.** `POST /run` starts the cluster on the previous release (`legacy`, shown as `2026.10.4`) at baseline traffic, waits `warmupMinutes` (default 10), then rolls out the starting state. `lab:fresh` + warm-up replaces the generator's 20-minute backfill. | Real data can't be written into the past. Mixing synthetic history with real data under the same labels would be a giveaway the moment the two looked different. |
+| **Traffic is measured, not assumed.** Item 1 is a capacity spike on both of our machines. Target: the generator's mix (400 req/s at ×1, 2,000 at ×5). Fallback: keep checkout at its absolute rates (about 20/s at ×1, 100/s at ×5) and scale browsing down. | Checkout above 50 req/s at ×5 is a hard design constraint (the 50 req/s rate limit must be "below real capacity"). Browsing volume is not. |
+| **The payment providers are one mock service with two deployments**, reached by the shop as `payments-primary.example` and `payments-secondary.example` (CoreDNS rewrite), with the same `POST /chaos` controls the scenario uses. They emit no telemetry. | Same fiction as the generator: an external dependency seen only through the shop's client spans. |
+| **Everything the lab runs for itself lives in `lab-system`**, and the cluster's collector only collects from `wintergear`. | k6 restarts, operator logs or collector pods in Grafana would break the fiction instantly. |
+
+## How each state field becomes real
+
+| Field | Real implementation | Applied by the operator as |
+|---|---|---|
+| `release` | four images from one code base: `legacy` (N+1 on `inventory`), `legacy-patched` (one batched query), `new-leaky` (one query on `reservations(sku,status)` + retained debug objects per request), `new-safe` (same query, no retention) | Deployment image change → rolling update |
+| `memoryLeak` | the `new-leaky` image's request handler keeps a reference to a per-request debug object in a module-level list | follows `release` (invariant) |
+| `replicas` | Deployment `replicas` | scale |
+| `memoryMiB` | container `resources.limits.memory`; Node's heap limit derived from it (`--max-old-space-size`) | Deployment patch → rolling update |
+| `indexPresent` | `CREATE INDEX CONCURRENTLY reservations_sku_status_idx` on a seeded `reservations` table (size set by calibration so a sequential scan costs tens of ms idle) | SQL; `settled` waits for `pg_stat_progress_create_index` to finish |
+| `poolPerReplica` | `pg` pool `max` | ConfigMap → app reloads config |
+| `postgresMaxConnections` | `max_connections` | `ALTER SYSTEM` + Postgres restart (a real blip) |
+| `pgBouncer` | a PgBouncer Deployment in transaction-pooling mode; shop-api's DB host switches to it | create/delete + ConfigMap |
+| `dbSize` | Postgres pod CPU (and memory) limits: `standard` vs `large` | StatefulSet patch → restart |
+| `cache` | a Redis Deployment; the shop caches availability and catalogue reads with one shared 5-minute expiry (so keys expire together) | create/delete + ConfigMap |
+| `admissionRps` | token-bucket limiter on `POST /api/checkout`, shared across pods through the limit divided by the replica count | ConfigMap |
+| `clientBackoff` | the k6 script retries failed and 429'd requests immediately, or with exponential back-off and jitter; it reads the setting from the operator every few seconds | operator config endpoint |
+| `sqlTimeoutSec` | `statement_timeout` on the app's connections | ConfigMap |
+| `restartEveryMin` | a CronJob in `wintergear` that runs `kubectl rollout restart deployment/shop-api` | create/delete CronJob |
+| `paymentFlow` | two checkout code paths: payment inside `BEGIN … COMMIT` holding the `inventory` row lock, or reserve → commit → pay → confirm | ConfigMap for the flag; the `short-transaction` path ships with the restructure action's rollout, as in `applyAction` |
+| `paymentGuard` | a 2 s timeout plus a circuit breaker around the provider client | ConfigMap |
+| `paymentIdempotency` | idempotency keys on payment calls; the mock provider de-duplicates them | ConfigMap |
+| `paymentProvider` | provider base URL | ConfigMap |
+
+**Scenario:** `trafficMultiplier` sets k6's arrival rates (k6 runs with its REST API enabled so the rate can change without a restart; if the executor in use can't change rate live, the operator restarts the k6 Job at the new rate and the plan records it). Provider conditions go to each mock provider's `/chaos`.
+
+**Config reloads** go through a mounted ConfigMap that the app watches. Kubernetes refreshes mounted ConfigMaps on its own sync period (up to about a minute), which produces the generator's "config reaches pods one by one" behaviour for real.
+
+## `lab-operator`
+
+A small Node service in `lab-system` with a service account limited to the `wintergear` namespace, plus SQL access to Postgres and HTTP access to the mock providers and k6.
+
+- `PUT /state`: diff the new state against the current one, plan the operations (rollout, scale, SQL, sidecar create/delete, config change), return them as `transitions` (same shape as the generator), then run them in a sensible order (for example: create PgBouncer and wait for ready before pointing shop-api at it).
+- `GET /state`: the current `SystemState`, `Scenario`, `transitions`, and `settled` = every rollout complete, every pod ready, no index build running, no sidecar starting. `runtime` is filled from the Kubernetes API (pods, versions, restarts), for us only, as in the generator.
+- `POST /run`: new `lab.run_id`; reset the database by recreating it from a seeded template database (`CREATE DATABASE … TEMPLATE shop_seed`, seconds instead of minutes); delete Redis, PgBouncer and the CronJob; deploy `legacy` at `INITIAL_STATE`'s other values; start k6 at baseline; warm up; roll out the requested starting state.
+- `lab.run_id` reaches every signal through the cluster collector's resource processor, which the operator updates on each run (the collector reloads its config).
+
+## Telemetry sources
+
+| Signal | Source | Notes |
+|---|---|---|
+| shop-api HTTP, DB client, runtime | OpenTelemetry Node SDK in the app, OTLP to the cluster agent | verify each name and unit against the catalogue; the pool metrics (`db.client.connection.*`) come from the `pg` instrumentation in recent versions, otherwise from a small manual instrument |
+| `shop.*` | manual instruments in the app | names as in the catalogue |
+| traces | SDK, head sampling at the catalogue's rate, errors always kept (parent-based sampler plus an error-keeping span processor in the agent) | `pool.acquire` and `db.availability_check` are manual spans |
+| shop-api logs | structured JSON (pino) with `trace_id`/`span_id`, through the OTel logs bridge | request log sampling as in the catalogue |
+| Postgres metrics | `postgresql` + `sqlquery` receivers in the agent | custom names as in the catalogue |
+| Postgres logs | pod logs via the `filelog` receiver; `log_min_duration_statement` and `auto_explain` give slow queries with plans; lock waits from `log_lock_waits` | the `count` connector turns refusals and timeouts into metrics |
+| Redis | `redis` receiver | already aligned with the catalogue |
+| PgBouncer | its admin console through the `sqlquery` receiver if that works with PgBouncer's console, otherwise `pgbouncer_exporter` scraped and renamed in the agent | names as in the catalogue |
+| `k8s.*`, `container.*` | `k8s_cluster` and `kubeletstats` receivers, `k8sattributes` processor | `service.instance.id` = pod name; `service.name` from the `app` label |
+| `k8s-events` | `k8sobjects` receiver watching events in `wintergear` only | `service.name=k8s-events` |
+
+**Resource attributes and labels** must match `docs/telemetry-conventions.md` exactly. Pod labels, annotations, ConfigMap names, image names and Postgres object names must all be neutral (`app=shop-api`, `shop-api-config`, `reservations_sku_status_idx`): they surface in events and attributes.
+
+## Live checks (run against either backend)
+
+1. **Contract test** (`test/backend/contract.test.ts`): the same control API requests against both backends; same validation errors, same response shapes.
+2. **Live evidence suite** (`npm run evidence:live -- --backend real [--node n-AA]`): for each of the 17 evidence descriptions, start a run at that node's state and scenario, wait for it to develop, then assert with PromQL, LogQL and TraceQL. The assertions are the step 2 evidence tests rewritten as queries; both versions live next to each other so they can't drift. A full pass takes a long time on the real backend (minutes per node), so it runs on demand, not on every push.
+3. **Parity report** (`npm run parity`): runs the evidence nodes on both backends and writes `docs/parity-report.md` with the key numbers side by side and whether each calibration target holds.
+4. **Live giveaway scan** (`npm run giveaway:live`): lists every label value in Prometheus, every stream and structured metadata key in Loki, and the attributes of sampled Tempo traces for the current run, and checks them against the step 2 word list, internal release IDs and node IDs.
+5. **`real:smoke`**: like `sim:smoke`, against the real backend.
+
+When the real system and the generator disagree, the real system wins: fix the generator's model or calibration, and record it in the step 2 plan's "Where the build differs". The evidence descriptions in the tree stay the reference for both.
+
+## Repository layout
+
+```
+server/real/
+  shop-api/                 Node app: routes, release behaviours, pool, cache, limiter, payment client, OTel setup
+    Dockerfile              build arg selects the release behaviour; tags are display versions
+  payments-mock/            mock provider with /chaos and idempotency de-duplication
+  operator/                 lab-operator: control API, reconciler, k8s and SQL clients
+  loadgen/                  k6 scripts (route mix, retries, back-off), config polling
+  db/                       schema, seed generator (template database), calibration of table sizes
+  k8s/                      manifests: namespaces, shop-api, postgres, pgbouncer, redis, payments, cronjob, RBAC, otel-agent, k6
+  kind-config.yaml          cluster config, pinned node image
+server/scripts/real.mjs     real:up / real:down / real:smoke / real:images (build and load images into kind)
+test/backend/               contract test, live evidence suite, giveaway scan, parity
+docs/backend-api.md         the control API both backends implement
+docs/parity-report.md       generated
+```
+
+Tools pinned in `server/.env.example`: kind, kubectl, the kind node image, Postgres, PgBouncer, Redis, k6, the collector contrib image for the in-cluster agent (same version as the Compose collector), Node. `real.mjs` checks the installed kind and kubectl versions and stops with a clear message if they're missing.
+
+## Work breakdown (in order, each pushed to main when it works)
+
+1. **Capacity spike.** A throwaway kind cluster with a minimal Node API and Postgres, k6 at the target rates, on both of our machines. Measure CPU, memory and achieved rates; decide the traffic levels and the Docker Desktop memory requirement. Record the results in this plan. *(~1 day; gate: if neither machine can reach checkout 100 req/s, stop and decide together)*
+2. **Cluster and telemetry plumbing.** `kind-config`, namespaces, the in-cluster agent with k8s receivers forwarding to the Compose collector, `lab-system` excluded, `real:up`/`real:down`. Kubernetes metrics and events of a dummy Deployment show up in Grafana with the right names and labels. *(~1–2 days)*
+3. **shop-api, Postgres and the mock provider, incident 1 slice.** The four release images, schema and seed, the leak, OTel instrumentation, the mock provider, k6 baseline traffic. The operator with `POST /run` (template reset, warm-up), `PUT /state` for `release`, `replicas` and `memoryMiB`, `settled`. Gate: a real OOMKilled within the calibration window at 512 MiB, visible in Grafana exactly as in the generator; incident 1's evidence checks pass live. *(~3–4 days)*
+4. **Incidents 2 and 3.** Index build, pool sizes, `max_connections` with a real restart, DB tier, PgBouncer, the payment code paths, guard, idempotency, failover, provider chaos, ×5 traffic. Postgres receivers, `sqlquery` metrics and log-derived counters. *(~4–5 days)*
+5. **Remaining mechanisms.** Redis cache with synchronised expiry, rate limiter, client back-off in k6, SQL timeout, the restart CronJob. *(~2 days)*
+6. **Backend switch and contract.** `docs/backend-api.md`, the contract test, `lab:up --backend`, controller pointed at either backend by config only. *(~1 day)*
+7. **Live checks and calibration.** Live evidence suite, live giveaway scan, parity report; calibrate the real system to the targets, then fix the generator wherever the real system showed it was wrong. *(~3–5 days)*
+8. **Docs and playthroughs.** `server/README.md` "Real backend" section, CLAUDE.md, a Resilient and an Outage game in the browser on the real backend with screenshots. *(~1 day)*
+
+Items 2–5 sit in `server/real/`. Once item 3 is in, the other person can take item 7's live evidence suite against the generator in parallel, since it doesn't need the real backend to be complete.
+
+Before every push: `git pull --rebase`, `npm run build`, `npm test`, `npm run obs:smoke`, `npm run sim:smoke`, and from item 3 on `npm run real:smoke` for anything under `server/real/`.
+
+## Decisions to make before item 2
+
+1. **kind, or Docker Desktop's built-in Kubernetes.** Recommendation: kind. It's scriptable, versions are pinned in the repo, and it's the same on both machines. Docker Desktop's Kubernetes is a per-machine setting that drifts.
+2. **Traffic levels.** Decided by the spike: the generator's full mix, or checkout at absolute rates with less browsing.
+3. **Memory budget.** Four 2 GiB replicas with an active leak (`n-DB` and its children) can really use several GiB. Recommendation: require Docker Desktop memory of at least 12 GB for the real backend, measured in the spike; if that's too much, cap the game length on those paths rather than shrinking limits players can see.
+4. **Warm-up length.** Recommendation: 10 minutes of baseline before the starting state, run while the player reads the first brief.
+5. **Who takes what.** One person on `server/real/` (items 1–5), the other on the backend contract and the live checks (items 6–7).
+
+## Risks
+
+- **The laptop can't carry the load.** The spike comes first, with a stop-and-decide gate.
+- **Real behaviour differs from the generator** (OOM timing, seq-scan cost, lock convoy shape). Expected: that's what the parity report is for. Calibrate the real system first, then the generator.
+- **Instrumentation names drift from the catalogue** (auto-instrumentation versions rename attributes). Pin the SDK and instrumentation versions; the live evidence suite and `real:smoke` query by catalogue name and fail on drift.
+- **Giveaways from the platform**: image tags, pod labels, events, Postgres object names, log lines from libraries. The live giveaway scan runs on every `real:smoke`.
+- **Real runs are slow and not deterministic.** Evidence checks use directions and ranges, as in step 2; the generator stays the backend for fast tests.
+- **Windows specifics**: kind on Docker Desktop with WSL2, line endings in manifests (`.gitattributes` already forces LF), and long image builds. Scripts are Node, as everywhere else.
+- **Docker Desktop resources shared with the step 1 stack.** The stack's memory caps stay; the cluster gets its own budget from the spike.
+
+## Out of scope for step 5
+
+Changes to the game logic, tree, scoring, lab UI or player dashboards (beyond fixes the real system proves necessary), deployment beyond localhost, cloud Kubernetes, multiple concurrent players, alerting, and production hardening of the mock services.

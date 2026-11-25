@@ -50,7 +50,8 @@ Two-person team, no PRs. These rules are not optional:
 - `docs/plans/step-1-observability.md` — Docker Compose stack (Grafana, Prometheus, Loki, Tempo, OTel Collector), telemetry conventions, work breakdown.
 - `docs/plans/step-2-synthetic-generator.md` — `telemetry-sim`: SystemState + Scenario → causal model → OTLP metrics, logs and traces; control API; telemetry catalogue; evidence tests.
 - `docs/plans/step-3-game-engine.md` — game engine and controller: `applyAction`, diagnosis, scoring (in `src/sim/`, checked by the 64-path test) and `game-controller` (`server/controller/`, port 4500).
-- `docs/plans/step-4-playable-lab.md` — lab UI wired to the controller, customer view from Prometheus, live reviews, shop on real metrics, generic player dashboards, Internal folder lockdown, `lab:*` scripts. Built.
+- `docs/plans/step-4-playable-lab.md` — lab UI wired to the controller, customer view from Prometheus, live reviews, shop on real metrics, generic player dashboards, Internal folder lockdown, `lab:*` scripts.
+- `docs/plans/step-5-real-system.md` — real backend: WinterGear on a kind cluster (real leak, Postgres, PgBouncer, Redis, mock payments, k6), `lab-operator` implementing the generator's control API, live evidence suite, parity report. Built.
 
 ## Conventions
 - Do not copy real brand assets or Grafana's official logo; `LabLogo` is a placeholder mark.
