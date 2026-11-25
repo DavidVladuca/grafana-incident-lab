@@ -248,7 +248,7 @@ All logs are structured (JSON body or OTLP attributes), with `trace_id`/`span_id
 | shop-api request log | `POST /api/checkout 503 4870ms`, with `http.route`, status, duration, `retry_attempt`, `user_agent` | sampled successes (~1%) + every error and 429, up to a cap per tick |
 | shop-api app log | `Timed out acquiring connection from pool after 2000ms`; `payment authorization timed out after 2000ms`; `circuit breaker opened for payments-primary.example`; `provider returned 503`; `idempotency key reused, skipping duplicate charge` | per event, rate-limited |
 | postgres | slow query log with plan (`Seq Scan on reservations …`, `Index Scan using …`); `FATAL: sorry, too many clients already`; `ERROR: canceling statement due to statement timeout`; `process N still waiting for ShareLock on transaction … after 1000.123 ms`; `CREATE INDEX CONCURRENTLY … completed` | per event, rate-limited |
-| k8s-events | `Scaled up replica set shop-api-6d8f9c7b4 to 2`; `OOMKilled`; `Back-off restarting failed container`; `Started container shop-api`; `Rolling restart triggered by CronJob shop-api-restart` | per event |
+| k8s-events | `Scaled up replica set shop-api-6d8f9c7b4 from 1 to 2`; `OOMKilled`; `Back-off restarting failed container`; `Container started`; `Rolling restart triggered by CronJob shop-api-restart` | per event |
 | redis / pgbouncer | key expiry bursts, `no more connections allowed`, pool pinned warnings | per event |
 
 ### Traces

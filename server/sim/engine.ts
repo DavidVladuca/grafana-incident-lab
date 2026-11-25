@@ -239,7 +239,7 @@ export class Engine {
         this.pgbReg = new MetricRegistry(PGBOUNCER_SOURCE, at);
         this.nextPgbStats = at + CAL.pgbouncer.statsLogSec * 1000;
         this.logs.push(pgbouncerLog(at, 'INFO', 'LOG  process up: PgBouncer 1.23.1, libevent 2.1.12-stable (epoll), adns: c-ares 1.27.0, tls: OpenSSL 3.3.2'));
-        this.topologyEvent(at, 'pgbouncer-0', 'Started container pgbouncer');
+        this.topologyEvent(at, 'pgbouncer-0', 'Container started');
       });
     } else if (prev.pgBouncer && !next.pgBouncer) {
       infra.pgBouncer = false;
@@ -255,7 +255,7 @@ export class Engine {
         infra.cacheSinceMs = at;
         this.redisReg = new MetricRegistry(REDIS_SOURCE, at);
         this.logs.push(redisLog(at, 'INFO', 'Ready to accept connections tcp'));
-        this.topologyEvent(at, 'redis-0', 'Started container redis');
+        this.topologyEvent(at, 'redis-0', 'Container started');
       });
     } else if (prev.cache !== 'none' && next.cache === 'none') {
       infra.cache = 'none';

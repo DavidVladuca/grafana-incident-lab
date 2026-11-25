@@ -309,15 +309,15 @@ export class Topology {
     const rs = this.rsName(spec);
     const n = this.podCountOfRs(spec.rsHash);
     const t = this.ctx.timeline;
-    this.ctx.emitEvent(now, { type: 'Normal', reason: 'ScalingReplicaSet', kind: 'Deployment', name: DEPLOYMENT, message: `Scaled up replica set ${rs} to ${n} from ${n - 1}` });
+    this.ctx.emitEvent(now, { type: 'Normal', reason: 'ScalingReplicaSet', kind: 'Deployment', name: DEPLOYMENT, message: `Scaled up replica set ${rs} from ${n - 1} to ${n}` });
     this.ctx.emitEvent(now, { type: 'Normal', reason: 'SuccessfulCreate', kind: 'ReplicaSet', name: rs, message: `Created pod: ${p.name}` });
     this.ctx.emitEvent(now + 200, { type: 'Normal', reason: 'Scheduled', kind: 'Pod', name: p.name, message: `Successfully assigned ${NAMESPACE}/${p.name} to node-${1 + (p.name.charCodeAt(p.name.length - 1) % 3)}` });
     t.schedule(p.startedMs - 800, () => {
-      this.ctx.emitEvent(p.startedMs - 800, { type: 'Normal', reason: 'Pulled', kind: 'Pod', name: p.name, message: `Container image "registry.wintergear.example/shop-api:${spec.version}" already present on machine` });
-      this.ctx.emitEvent(p.startedMs - 400, { type: 'Normal', reason: 'Created', kind: 'Pod', name: p.name, message: 'Created container shop-api' });
+      this.ctx.emitEvent(p.startedMs - 800, { type: 'Normal', reason: 'Pulled', kind: 'Pod', name: p.name, message: `Container image "registry.wintergear.example/shop-api:${spec.version}" already present on machine and can be accessed by the pod` });
+      this.ctx.emitEvent(p.startedMs - 400, { type: 'Normal', reason: 'Created', kind: 'Pod', name: p.name, message: 'Container created' });
     });
     t.schedule(p.startedMs, () => {
-      this.ctx.emitEvent(p.startedMs, { type: 'Normal', reason: 'Started', kind: 'Pod', name: p.name, message: 'Started container shop-api' });
+      this.ctx.emitEvent(p.startedMs, { type: 'Normal', reason: 'Started', kind: 'Pod', name: p.name, message: 'Container started' });
     });
     t.schedule(p.readyMs, () => {
       if (p.phase === 'starting') {
@@ -328,15 +328,15 @@ export class Topology {
     return p;
   }
 
-  private drainPod(p: Pod, now: number, reason: 'rollout' | 'scale'): void {
+  private drainPod(p: Pod, now: number, _reason: 'rollout' | 'scale'): void {
     if (p.phase === 'terminating' || p.phase === 'gone') return;
     const wasDown = p.phase === 'down';
     p.phase = 'terminating';
     p.drainMs = now;
     const rs = this.rsName(p.spec);
     const left = this.alive().filter((q) => q.spec.rsHash === p.spec.rsHash).length;
-    this.ctx.emitEvent(now, { type: 'Normal', reason: 'ScalingReplicaSet', kind: 'Deployment', name: DEPLOYMENT, message: `Scaled down replica set ${rs} to ${left} from ${left + 1}` });
-    this.ctx.emitEvent(now, { type: 'Normal', reason: 'Killing', kind: 'Pod', name: p.name, message: `Stopping container shop-api (${reason === 'rollout' ? 'replaced by newer ReplicaSet' : 'scale down'})` });
+    this.ctx.emitEvent(now, { type: 'Normal', reason: 'ScalingReplicaSet', kind: 'Deployment', name: DEPLOYMENT, message: `Scaled down replica set ${rs} from ${left + 1} to ${left}` });
+    this.ctx.emitEvent(now, { type: 'Normal', reason: 'Killing', kind: 'Pod', name: p.name, message: 'Stopping container shop-api' });
     const endAt = now + (wasDown ? 0 : CAL.topology.terminationGraceSec * 1000);
     this.ctx.timeline.schedule(endAt, () => {
       p.phase = 'gone';
@@ -379,8 +379,8 @@ export class Topology {
       p.queues = { pool: 0, loop: 0 };
       p.breaker = { state: 0, openedAtMs: 0, calls: 0, failures: 0 };
       p.registry.reset(restartAt);
-      this.ctx.emitEvent(restartAt, { type: 'Normal', reason: 'Pulled', kind: 'Pod', name: p.name, message: `Container image "registry.wintergear.example/shop-api:${p.spec.version}" already present on machine` });
-      this.ctx.emitEvent(restartAt, { type: 'Normal', reason: 'Started', kind: 'Pod', name: p.name, message: 'Started container shop-api' });
+      this.ctx.emitEvent(restartAt, { type: 'Normal', reason: 'Pulled', kind: 'Pod', name: p.name, message: `Container image "registry.wintergear.example/shop-api:${p.spec.version}" already present on machine and can be accessed by the pod` });
+      this.ctx.emitEvent(restartAt, { type: 'Normal', reason: 'Started', kind: 'Pod', name: p.name, message: 'Container started' });
       this.ctx.timeline.schedule(p.readyMs, () => {
         if (p.phase === 'starting' && p.startedMs === restartAt) {
           p.phase = 'ready';

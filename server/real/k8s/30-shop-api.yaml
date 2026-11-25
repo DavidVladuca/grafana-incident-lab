@@ -1,0 +1,35 @@
+# create-only: lab-operator owns replicas, image, memory and traffic of these objects once they exist; real.mjs never re-applies them (real:up --reset recreates them)
+# shop-api starts at zero replicas: lab-operator decides the release, replicas and memory of every run (POST /run).
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: shop-api-config, namespace: wintergear }
+data:
+  config.json: '{"poolPerReplica":20,"sqlTimeoutSec":2,"dbHost":"postgres","paymentBaseUrl":"http://payments-primary.example"}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: shop-api, namespace: wintergear }
+spec:
+  replicas: 0
+  strategy: { type: RollingUpdate, rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }
+  selector: { matchLabels: { app: shop-api } }
+  template:
+    metadata: { labels: { app: shop-api, version: "2026.10.4" } }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: shop-api
+          image: registry.wintergear.example/shop-api:2026.10.4
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: OTLP_ENDPOINT, value: "http://otel-agent.lab-system:4318" }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 3, failureThreshold: 3 }
+          resources: { limits: { memory: 512Mi, cpu: "1" }, requests: { memory: 128Mi, cpu: 100m } }
+          volumeMounts: [{ name: config, mountPath: /etc/shop }]
+      volumes: [{ name: config, configMap: { name: shop-api-config } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: shop-api, namespace: wintergear }
+spec: { selector: { app: shop-api }, ports: [{ port: 80, targetPort: 8080 }] }

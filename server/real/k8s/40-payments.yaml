@@ -1,0 +1,45 @@
+# The payment providers are external to the shop: they live in lab-system, so nothing about them reaches the stack.
+# The shop reaches them as payments-primary.example and payments-secondary.example (a CoreDNS rewrite, set by real.mjs).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: payments-primary, namespace: lab-system }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: payments-primary } }
+  template:
+    metadata: { labels: { app: payments-primary }, annotations: { image-id: "@@IMAGE_ID_PAYMENTS@@" } }
+    spec:
+      containers:
+        - name: payments
+          image: payments-mock:local
+          imagePullPolicy: Never
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 3 }
+          resources: { limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payments-primary, namespace: lab-system }
+spec: { selector: { app: payments-primary }, ports: [{ port: 80, targetPort: 8080 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: payments-secondary, namespace: lab-system }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: payments-secondary } }
+  template:
+    metadata: { labels: { app: payments-secondary }, annotations: { image-id: "@@IMAGE_ID_PAYMENTS@@" } }
+    spec:
+      containers:
+        - name: payments
+          image: payments-mock:local
+          imagePullPolicy: Never
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 3 }
+          resources: { limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payments-secondary, namespace: lab-system }
+spec: { selector: { app: payments-secondary }, ports: [{ port: 80, targetPort: 8080 }] }

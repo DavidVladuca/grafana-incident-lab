@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && tsc -p server/sim/tsconfig.json && tsc -p server/controller/tsconfig.json && tsc -p test/lab/tsconfig.json && vite build && node server/scripts/scan-bundle.mjs",
+    "build": "tsc -b && tsc -p server/sim/tsconfig.json && tsc -p server/controller/tsconfig.json && tsc -p server/real/tsconfig.json && tsc -p test/lab/tsconfig.json && vite build && node server/scripts/scan-bundle.mjs",
     "preview": "vite preview",
     "obs:up": "node server/scripts/obs.mjs up",
     "obs:down": "node server/scripts/obs.mjs down",
@@ -27,6 +27,7 @@
     "real:up": "node server/scripts/real.mjs up",
     "real:down": "node server/scripts/real.mjs down",
     "real:status": "node server/scripts/real.mjs status",
+    "real:smoke": "node server/scripts/real-smoke.mjs",
     "game:up": "node server/scripts/game.mjs up",
     "game:down": "node server/scripts/game.mjs down",
     "game:dev": "node --watch server/controller/main.ts",

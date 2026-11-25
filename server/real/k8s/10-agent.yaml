@@ -147,6 +147,8 @@ data:
               - set(severity_text, "INFO") where body["object"]["type"] != "Warning"
               - set(severity_number, SEVERITY_NUMBER_INFO) where body["object"]["type"] != "Warning"
               - set(body, body["object"]["message"])
+              # the node is a name from the cluster tooling; stories name it plainly
+              - replace_pattern(body, "prod-control-plane", "node-1")
               - set(observed_time_unix_nano, 0)
               - delete_key(attributes, "event.name")
               - delete_key(attributes, "event.domain")

@@ -1,0 +1,25 @@
+# create-only: lab-operator owns replicas, image, memory and traffic of these objects once they exist; real.mjs never re-applies them (real:up --reset recreates them)
+# k6: the customers. Starts at zero; lab-operator scales it up and sets TRAFFIC_MULTIPLIER from the scenario.
+# (k6's arrival rate cannot change inside a running test, so a scenario change restarts this deployment.) The script ConfigMap
+# is created by real.mjs from server/real/loadgen/traffic.js.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: k6, namespace: lab-system }
+spec:
+  replicas: 0
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: k6 } }
+  template:
+    metadata: { labels: { app: k6 }, annotations: { script-hash: "@@K6_SCRIPT_HASH@@" } }
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: k6
+          image: @@K6_IMAGE@@
+          args: ["run", "--quiet", "/scripts/traffic.js"]
+          env:
+            - { name: TRAFFIC_MULTIPLIER, value: "1" }
+            - { name: K6_NO_USAGE_REPORT, value: "true" }
+          resources: { limits: { memory: 1Gi } }
+          volumeMounts: [{ name: script, mountPath: /scripts }]
+      volumes: [{ name: script, configMap: { name: k6-script } }]
