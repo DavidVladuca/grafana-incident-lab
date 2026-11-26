@@ -11,6 +11,7 @@ import { RemediationBar } from './components/RemediationBar';
 import { PhaseBar } from './components/PhaseBar';
 import { StartScreen } from './components/StartScreen';
 import { ReportScreen } from './components/ReportScreen';
+import { PreparingScreen } from './components/PreparingScreen';
 
 export default function App() {
   const g = useGame();
@@ -73,6 +74,16 @@ export default function App() {
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // The backend is still getting the system ready (the first incident does not exist yet): nothing to investigate.
+  if (game.phase === 'preparing') {
+    return (
+      <div className="app app--screen">
+        {header}
+        <PreparingScreen endsAt={game.phaseEndsAt} />
       </div>
     );
   }

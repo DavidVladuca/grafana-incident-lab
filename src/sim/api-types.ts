@@ -4,7 +4,7 @@
 
 import type { SystemState } from './contract.ts';
 
-export type Phase = 'diagnosing' | 'choosing' | 'settling' | 'holding' | 'verification' | 'recurrence' | 'finished' | 'error';
+export type Phase = 'preparing' | 'diagnosing' | 'choosing' | 'settling' | 'holding' | 'verification' | 'recurrence' | 'finished' | 'error';
 
 /** What the player is told about a submitted diagnosis. */
 export type PlayerVerdict = 'primary' | 'real-not-root' | 'wrong';
@@ -34,7 +34,7 @@ export interface RunningGameView {
   /** The `lab.run_id` of the current run: the run filter on every player dashboard. */
   runId: string;
   phase: Phase;
-  /** ISO time at which a timed phase (holding, verification, recurrence) ends. */
+  /** ISO time at which a timed phase (preparing, holding, verification, recurrence) ends; null when the end is not known. */
   phaseEndsAt: string | null;
   error: string | null;
   /** Incident number, 1..3. The title and the brief come from the lab (src/data/briefs.ts). */

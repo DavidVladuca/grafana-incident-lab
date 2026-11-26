@@ -128,6 +128,32 @@ export class Game {
     };
     this.session = session;
     this.openIncident(session, 'n-root', 1);
+    // A backend that has to get the run ready first (the real one warms up before the incident exists) is waited for; the generator is ready at once.
+    const first = await this.sim.status().catch(() => null);
+    if (first && first.ready === false) {
+      session.phase = 'preparing';
+      session.phaseEndsAtMs = first.readyAt ? Date.parse(first.readyAt) : null;
+      void this.prepare(session);
+    }
+  }
+
+  private async prepare(s: Session): Promise<void> {
+    try {
+      for (;;) {
+        await this.sleep(this.timing.settlePollMs);
+        if (!this.alive(s)) return;
+        const st = await this.sim.status();
+        if (st.failed) throw new Error(st.failed);
+        if (st.ready !== false) break;
+        if (st.readyAt) s.phaseEndsAtMs = Date.parse(st.readyAt);
+      }
+      s.phase = 'diagnosing';
+      s.phaseEndsAtMs = null;
+    } catch (e) {
+      if (!this.alive(s)) return;
+      s.phase = 'error';
+      s.error = (e as Error).message;
+    }
   }
 
   async stop(): Promise<void> {

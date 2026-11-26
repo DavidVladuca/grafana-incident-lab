@@ -76,10 +76,11 @@ export function useGame(): GameApi {
     setApplied({});
   }, [gameId]);
 
-  // The incident clock: when this browser first saw the incident.
+  // The incident clock: when this browser first saw the incident (not while the system is still being made ready).
+  const preparing = phase === 'preparing';
   useEffect(() => {
-    setIncidentSince(incidentNumber === null ? null : Date.now());
-  }, [gameId, incidentNumber]);
+    setIncidentSince(incidentNumber === null || preparing ? null : Date.now());
+  }, [gameId, incidentNumber, preparing]);
 
   // Poll the customer view and turn it into reviews.
   const tickRef = useRef(0);

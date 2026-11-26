@@ -6,6 +6,15 @@ export interface SimStatus {
   runId: string;
   /** True once the transitions of the last applied state are over. */
   settled: boolean;
+  /**
+   * False while the backend is still getting the run ready (the real backend resets its database and warms up first, so the
+   * incident does not exist yet). Absent means ready: the generator is ready at once. docs/backend-api.md.
+   */
+  ready?: boolean;
+  /** ISO time the backend expects to be ready, when it knows. */
+  readyAt?: string | null;
+  /** Why the run failed to start, if it did. */
+  failed?: string | null;
 }
 
 export interface SimClient {
@@ -56,7 +65,9 @@ export class HttpSimClient implements SimClient {
 
   async status(): Promise<SimStatus> {
     const out = await this.call('GET', '/state');
-    return { runId: String(out.runId), settled: out.settled === true };
+    const failed = out.phase === 'failed';
+    const ready = out.phase === undefined || out.phase === 'running';
+    return { runId: String(out.runId), settled: out.settled === true, ready, readyAt: typeof out.warmupEndsAt === 'string' ? out.warmupEndsAt : null, failed: failed ? String(out.error ?? 'the run failed to start') : null };
   }
 
   async stop(): Promise<void> {

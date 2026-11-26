@@ -16,9 +16,14 @@ class FakeSim implements SimClient {
   unsettledPolls = 2;
   private pending = 0;
   failPut = false;
+  /** Status polls that answer "not ready" after startRun (a backend that warms up first); `fail` makes the run fail instead. */
+  notReadyPolls = 0;
+  failRun: string | null = null;
+  private preparing = 0;
 
   async startRun(body: { state: SystemState; scenario: PresetName; backfillMinutes: number; seed?: number | string }) {
     this.runs++;
+    this.preparing = this.notReadyPolls;
     this.calls.push(`run:${body.scenario}`);
     this.states.push(body.state);
     return { runId: `r-test-${this.runs}` };
@@ -33,6 +38,11 @@ class FakeSim implements SimClient {
     this.calls.push(`preset:${name}`);
   }
   async status(): Promise<SimStatus> {
+    if (this.failRun) return { runId: `r-test-${this.runs}`, settled: false, ready: false, failed: this.failRun };
+    if (this.preparing > 0) {
+      this.preparing--;
+      return { runId: `r-test-${this.runs}`, settled: false, ready: false, readyAt: new Date(Date.now() + 60_000).toISOString() };
+    }
     return { runId: `r-test-${this.runs}`, settled: this.pending-- <= 0 };
   }
   async stop() {
@@ -160,6 +170,47 @@ describe('diagnosis gates the actions', () => {
       await until(() => phase(game) === 'finished', 'finished');
       expect(game.report().incidents[1]!.diagnosis.secondariesFound).toEqual([other]);
     }
+  });
+});
+
+describe('a backend that gets the run ready first', () => {
+  it('holds the game in "preparing" until the backend is ready, and refuses diagnoses and actions meanwhile', async () => {
+    const { sim, game } = setup();
+    sim.notReadyPolls = 4;
+    await game.start();
+    expect(phase(game)).toBe('preparing');
+    expect((game.view() as { phaseEndsAt: string | null }).phaseEndsAt).not.toBeNull();
+    expect((game.view() as { choices: unknown }).choices).toBeNull();
+    expect(() => game.diagnose('Retained request objects / memory leak')).toThrowError(GameError);
+    await expect(game.act('c1')).rejects.toMatchObject({ status: 409 });
+    await until(() => phase(game) === 'diagnosing', 'diagnosing after the preparation');
+    expect((game.view() as { phaseEndsAt: string | null }).phaseEndsAt).toBeNull();
+    expect(game.diagnose('Retained request objects / memory leak').solved).toBe(true);
+  });
+
+  it('a run that fails to start ends the game with the reason', async () => {
+    const { sim, game } = setup();
+    sim.failRun = 'postgres did not come back';
+    await game.start();
+    await until(() => phase(game) === 'error', 'error');
+    expect((game.view() as { error: string | null }).error).toBe('postgres did not come back');
+  });
+
+  it('a backend that is ready at once (the generator) opens the first incident without a preparing phase', async () => {
+    const { game } = setup();
+    await game.start();
+    expect(phase(game)).toBe('diagnosing');
+  });
+
+  it('starting a new game while the first is still preparing cancels the wait', async () => {
+    const { sim, game } = setup();
+    sim.notReadyPolls = 50;
+    await game.start();
+    sim.notReadyPolls = 0;
+    await game.start();
+    expect(phase(game)).toBe('diagnosing');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(phase(game)).toBe('diagnosing');
   });
 });
 

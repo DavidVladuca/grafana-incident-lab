@@ -9,11 +9,12 @@ export function gameProgress(incident: number, phase: Phase): number {
   if (phase === 'finished') return 1;
   if (phase === 'recurrence') return 0.92;
   if (phase === 'verification') return 0.78;
-  const within: Record<string, number> = { diagnosing: 0.15, choosing: 0.5, settling: 0.7, holding: 0.9, error: 0 };
+  const within: Record<string, number> = { diagnosing: 0.15, choosing: 0.5, settling: 0.7, holding: 0.9, error: 0, preparing: 0 };
   return Math.min(0.66, (incident - 1) * slice + (within[phase] ?? 0) * slice);
 }
 
 const PHASE_LABEL: Record<Phase, string> = {
+  preparing: 'Getting ready',
   diagnosing: 'Investigating',
   choosing: 'Choosing an action',
   settling: 'Applying the change',
