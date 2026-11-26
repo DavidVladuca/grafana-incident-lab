@@ -6,6 +6,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import v8 from 'node:v8';
 import { monitorEventLoopDelay, PerformanceObserver, constants as perfConstants } from 'node:perf_hooks';
 import pg from 'pg';
+import { createClient } from 'redis';
 import { DB_BOUNDS, HTTP_BOUNDS, SpanKind, SpanStatusCode, context, makeLogger, recordWithExemplar, setupTelemetry, trace } from './telemetry.mjs';
 
 const build = JSON.parse(readFileSync(new URL('../build.json', import.meta.url), 'utf8'));
@@ -17,7 +18,7 @@ const log = makeLogger(tel.logger);
 
 // ------------------------------------------------------------------------------------------------ configuration (a mounted ConfigMap)
 const CONFIG_PATH = process.env.CONFIG_PATH ?? '/etc/shop/config.json';
-const config = { poolPerReplica: 20, sqlTimeoutSec: 2, dbHost: 'postgres', paymentBaseUrl: 'http://payments-primary.example', paymentFlow: 'inside-transaction', paymentGuard: 'none', paymentIdempotency: false };
+const config = { poolPerReplica: 20, sqlTimeoutSec: 2, dbHost: 'postgres', paymentBaseUrl: 'http://payments-primary.example', paymentFlow: 'inside-transaction', paymentGuard: 'none', paymentIdempotency: false, cache: 'none', admissionRps: null, replicas: 1 };
 let configRevision = '';
 function loadConfig() {
   try {
@@ -33,6 +34,7 @@ function loadConfig() {
       setTimeout(() => old.end().catch(() => {}), 15000);
     }
     if (pool) pool.options.max = config.poolPerReplica;
+    syncCache();
     log('INFO', `configuration reloaded (pool ${config.poolPerReplica}, statement timeout ${config.sqlTimeoutSec}s)`);
   } catch (e) {
     log('WARN', `could not read configuration: ${e.message}`);
@@ -58,6 +60,7 @@ const queriesPerRequest = meter.createHistogram('shop.db.queries_per_request', {
 const clientDuration = meter.createHistogram('http.client.request.duration', { unit: 's', advice: { explicitBucketBoundaries: HTTP_BOUNDS } });
 const paymentAttempts = meter.createCounter('shop.payment.attempts', { unit: '{attempt}' });
 const ordersPlaced = meter.createCounter('shop.orders.placed', { unit: '{order}' });
+const cacheRequests = meter.createCounter('shop.cache.requests', { unit: '{request}' });
 
 // ------------------------------------------------------------------------------------------------ runtime metrics (from V8 and Node, not estimated)
 heapUsed.addCallback((o) => o.observe(v8.getHeapStatistics().used_heap_size));
@@ -189,13 +192,80 @@ function retainDebugRecord(route) {
 }
 const LEAKY = RELEASE === 'new-leaky';
 
+// ------------------------------------------------------------------------------------------------ cache (Redis, when the configuration turns it on)
+// Cache-aside for listings and availability. Every key gets the same expiry: the next five-minute mark of the wall clock, so all keys
+// written between two marks expire together. Redis being away is never an error for a request: it is a miss without a lookup.
+const CACHE_TTL_MS = 300000;
+var redis; // var, no initialiser: the first configuration read (above) already sets it
+var lastRedisLog;
+function syncCache() {
+  if (config.cache === 'naive-5min' && !redis) {
+    const client = createClient({ url: 'redis://redis:6379', disableOfflineQueue: true, socket: { connectTimeout: 1000, reconnectStrategy: (n) => Math.min(200 * n, 2000) } });
+    client.on('error', (e) => {
+      if (Date.now() - lastRedisLog < 30000) return;
+      lastRedisLog = Date.now();
+      log('WARN', `cache connection problem: ${e.message}`);
+    });
+    client.connect().catch(() => {});
+    redis = client;
+  } else if (config.cache !== 'naive-5min' && redis) {
+    const old = redis;
+    redis = null;
+    old.destroy();
+  }
+}
+const nextExpiry = () => Math.ceil((Date.now() + 1) / CACHE_TTL_MS) * CACHE_TTL_MS;
+
+/** Returns the cached response, or runs load() and stores what it returns. */
+async function cached(ctx, group, key, load) {
+  const client = redis;
+  if (!client?.isReady) return load();
+  const span = tracer.startSpan('GET', { kind: SpanKind.CLIENT, attributes: { 'db.system.name': 'redis', 'db.operation.name': 'GET', 'cache.key_group': group } }, ctx.otel);
+  let value = null;
+  try {
+    value = await client.get(key);
+  } catch {
+    /* a failed lookup is a miss */
+  }
+  const result = value === null ? 'miss' : 'hit';
+  span.setAttribute('cache.result', result);
+  span.end();
+  cacheRequests.add(1, { 'cache.result': result, 'cache.key_group': group });
+  if (value !== null) return { status: 200, body: value };
+  const out = await load();
+  if (out.status === 200 && client.isReady) client.set(key, out.body, { PXAT: nextExpiry() }).catch(() => {});
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ admission (token bucket on checkout)
+// The configured limit is for the whole service; each pod admits its share.
+const bucket = { tokens: Infinity, at: performance.now() };
+function admitCheckout() {
+  if (!config.admissionRps) return true;
+  const rate = Math.max(1, config.admissionRps / Math.max(1, config.replicas));
+  const now = performance.now();
+  bucket.tokens = Math.min(rate, bucket.tokens + ((now - bucket.at) / 1000) * rate);
+  bucket.at = now;
+  if (bucket.tokens < 1) return false;
+  bucket.tokens -= 1;
+  return true;
+}
+let limitedLogged = { window: 0, n: 0 };
+/** Rejected requests are far more numerous than the log can take: at most 5 a second are logged. */
+function logLimited() {
+  const w = Math.floor(Date.now() / 1000);
+  if (limitedLogged.window !== w) limitedLogged = { window: w, n: 0 };
+  return limitedLogged.n++ < 5;
+}
+
 // ------------------------------------------------------------------------------------------------ catalogue in memory (85% of listings are served from here)
 const SKUS = 5000;
 const randomSku = () => (Math.random() < 0.3 ? 1 + Math.floor(Math.random() * 40) : 1 + Math.floor(Math.random() * SKUS));
 const catalogJson = JSON.stringify(Array.from({ length: 24 }, (_, i) => ({ id: i + 1, name: `Item ${i + 1}`, price: 49 + i })));
 
 // ------------------------------------------------------------------------------------------------ handlers
-async function listProducts(ctx) {
+const listProducts = (ctx) => cached(ctx, 'catalog', 'catalog:products', () => listProductsUncached(ctx));
+async function listProductsUncached(ctx) {
   if (Math.random() < 0.85) return { status: 200, body: catalogJson };
   const client = await acquire(ctx);
   try {
@@ -206,7 +276,8 @@ async function listProducts(ctx) {
   }
 }
 
-async function availability(ctx) {
+const availability = (ctx) => cached(ctx, 'availability', `availability:${ctx.sku}`, () => availabilityUncached(ctx));
+async function availabilityUncached(ctx) {
   const client = await acquire(ctx);
   try {
     return await inSpan(ctx, 'db.availability_check', async (c) => {
@@ -451,8 +522,8 @@ const ROUTES = [
 
 // ------------------------------------------------------------------------------------------------ server
 const ready = { ok: false };
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'content-type': 'application/json' });
+function sendJson(res, status, body, headers = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(body);
 }
 
@@ -474,13 +545,14 @@ const server = http.createServer(async (req, res) => {
   let errType;
   await context.with(ctx.otel, async () => {
     try {
+      if (r.route === '/api/checkout' && !admitCheckout()) throw new RequestError('too many checkouts', 429, '429');
       const out = await r.handler(ctx);
       status = out.status;
       sendJson(res, status, out.body);
     } catch (e) {
       status = e.status ?? 500;
       errType = errorType(e);
-      sendJson(res, status, JSON.stringify({ error: errType }));
+      sendJson(res, status, JSON.stringify({ error: errType }), status === 429 ? { 'retry-after': '1' } : {});
     }
   });
   if (LEAKY) retainDebugRecord(r.route);
@@ -496,8 +568,8 @@ const server = http.createServer(async (req, res) => {
     span.setStatus({ code: SpanStatusCode.ERROR, message: errType });
   }
   const sampled = (span.spanContext().traceFlags & 1) !== 0;
-  if (sampled || status >= 500) {
-    context.with(ctx.otel, () => log(status >= 500 ? 'ERROR' : 'INFO', `${req.method} ${path} ${status} ${Math.round(seconds * 1000)}ms`, {
+  if (sampled || status >= 500 || (status === 429 && logLimited())) {
+    context.with(ctx.otel, () => log(status >= 500 ? 'ERROR' : status === 429 ? 'WARN' : 'INFO', `${req.method} ${path} ${status} ${Math.round(seconds * 1000)}ms`, {
       'http.request.method': req.method, 'http.route': r.route, 'url.path': path, 'http.request.resend_count': Number(req.headers['x-retry-count'] ?? 0), 'user_agent.original': req.headers['user-agent'] ?? '', 'http.response.status_code': status, 'http.server.duration_ms': Math.round(seconds * 1000), 'db.query_count': ctx.queries, ...(errType ? { 'error.type': errType } : {}),
     }));
   }

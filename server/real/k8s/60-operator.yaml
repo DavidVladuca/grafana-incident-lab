@@ -12,6 +12,9 @@ rules:
   - apiGroups: [""]
     resources: [pods, configmaps, services]
     verbs: [get, list, watch, patch, update, create, delete]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch, create, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -50,6 +53,7 @@ spec:
           imagePullPolicy: Never
           env:
             - { name: WARMUP_MINUTES, value: "@@WARMUP_MINUTES@@" }
+            - { name: KUBECTL_IMAGE, value: "@@KUBECTL_IMAGE@@" }
           ports: [{ containerPort: 4410 }]
           readinessProbe: { httpGet: { path: /health, port: 4410 }, periodSeconds: 3 }
           resources: { limits: { memory: 256Mi } }

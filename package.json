@@ -29,6 +29,7 @@
     "real:status": "node server/scripts/real.mjs status",
     "real:smoke": "node server/scripts/real-smoke.mjs",
     "real:smoke:mech": "node server/scripts/real-smoke-mech.mjs",
+    "real:smoke:controls": "node server/scripts/real-smoke-controls.mjs",
     "real:smoke:x5": "node server/scripts/real-smoke-x5.mjs",
     "game:up": "node server/scripts/game.mjs up",
     "game:down": "node server/scripts/game.mjs down",

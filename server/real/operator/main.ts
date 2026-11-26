@@ -17,12 +17,13 @@ const LAB = 'lab-system';
 const kube = new Kube();
 const PORT = Number(process.env.OPERATOR_PORT ?? 4410);
 const WARMUP_MINUTES = Number(process.env.WARMUP_MINUTES ?? 10);
+const KUBECTL_IMAGE = process.env.KUBECTL_IMAGE ?? 'registry.k8s.io/kubectl:v1.36.1';
 const SEED_RESERVATIONS = Number(process.env.SEED_RESERVATIONS ?? 250000);
 const PG_HOST = process.env.PGHOST ?? `postgres.${WG}.svc.cluster.local`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Fields the operator can apply to the running cluster so far. Everything else must equal what is deployed. */
-const SUPPORTED = new Set<string>(['release', 'memoryLeak', 'replicas', 'memoryMiB', 'poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'indexPresent', 'postgresMaxConnections', 'dbSize', 'pgBouncer', 'paymentFlow', 'paymentGuard', 'paymentIdempotency']);
+const SUPPORTED = new Set<string>(['release', 'memoryLeak', 'replicas', 'memoryMiB', 'poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'indexPresent', 'postgresMaxConnections', 'dbSize', 'pgBouncer', 'paymentFlow', 'paymentGuard', 'paymentIdempotency', 'cache', 'admissionRps', 'clientBackoff', 'restartEveryMin']);
 const DB_SIZES = { standard: { cpu: '4', memory: '1Gi' }, large: { cpu: '8', memory: '2Gi' } } as const;
 const INDEX_NAME = 'reservations_sku_status_idx';
 
@@ -57,6 +58,7 @@ let scenario: Scenario | null = null;
 let transitions: Transition[] = [];
 let lastApplyAt = 0;
 let working = 0; // operations in progress
+let clientBackoff = false; // customers' retry behaviour; the load generator reads it from GET /client-config
 
 async function track<T>(fn: () => Promise<T>): Promise<T> {
   working++;
@@ -69,7 +71,7 @@ async function track<T>(fn: () => Promise<T>): Promise<T> {
 
 // ------------------------------------------------------------------------------------------------ cluster operations
 function shopConfig(s: SystemState) {
-  return { poolPerReplica: s.poolPerReplica, sqlTimeoutSec: s.sqlTimeoutSec, dbHost: s.pgBouncer ? 'pgbouncer' : 'postgres', paymentBaseUrl: `http://payments-${s.paymentProvider}.example`, paymentFlow: s.paymentFlow, paymentGuard: s.paymentGuard, paymentIdempotency: s.paymentIdempotency };
+  return { poolPerReplica: s.poolPerReplica, sqlTimeoutSec: s.sqlTimeoutSec, dbHost: s.pgBouncer ? 'pgbouncer' : 'postgres', paymentBaseUrl: `http://payments-${s.paymentProvider}.example`, paymentFlow: s.paymentFlow, paymentGuard: s.paymentGuard, paymentIdempotency: s.paymentIdempotency, cache: s.cache, admissionRps: s.admissionRps, replicas: s.replicas };
 }
 
 async function writeConfig(s: SystemState): Promise<void> {
@@ -230,16 +232,61 @@ async function setIndex(present: boolean): Promise<void> {
   }
 }
 
-async function setPooler(replicas: 0 | 1): Promise<void> {
-  await kube.call('PATCH', `/apis/apps/v1/namespaces/${WG}/statefulsets/pgbouncer`, { spec: { replicas } }, 'application/merge-patch+json');
-  if (replicas === 0) return;
+async function setStatefulSet(name: string, replicas: 0 | 1): Promise<void> {
+  await kube.call('PATCH', `/apis/apps/v1/namespaces/${WG}/statefulsets/${name}`, { spec: { replicas } }, 'application/merge-patch+json');
   const deadline = Date.now() + 120000;
   for (;;) {
-    const sts = await kube.call('GET', `/apis/apps/v1/namespaces/${WG}/statefulsets/pgbouncer`);
-    if ((sts.status.readyReplicas ?? 0) === 1) return;
-    if (Date.now() > deadline) throw new Error('pgbouncer did not become ready');
+    const sts = await kube.call('GET', `/apis/apps/v1/namespaces/${WG}/statefulsets/${name}`);
+    if (replicas === 0 ? (sts.status.replicas ?? 0) === 0 : (sts.status.readyReplicas ?? 0) === 1) return;
+    if (Date.now() > deadline) throw new Error(`${name} did not become ${replicas === 0 ? 'absent' : 'ready'}`);
     await sleep(2000);
   }
+}
+const setPooler = (replicas: 0 | 1) => setStatefulSet('pgbouncer', replicas);
+const setCache = (on: boolean) => setStatefulSet('redis', on ? 1 : 0);
+
+// The rolling restart is a CronJob in wintergear. Cron can express intervals that divide the hour, or whole hours that divide the day.
+const CRON_EVERY = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
+const cronEvery = (min: number) => CRON_EVERY.reduce((best, v) => (Math.abs(v - min) < Math.abs(best - min) ? v : best));
+function cronSchedule(every: number, now: Date): string {
+  if (every < 60) return `${now.getUTCMinutes() % every}-59/${every} * * * *`;
+  const h = every / 60;
+  return `${now.getUTCMinutes()} ${now.getUTCHours() % h}-23/${h} * * *`;
+}
+const CRON_PATH = `/apis/batch/v1/namespaces/${WG}/cronjobs`;
+async function setRestartSchedule(everyMin: number | null): Promise<void> {
+  await kube.call('DELETE', `${CRON_PATH}/shop-api-restart?propagationPolicy=Background`).catch((e) => {
+    if ((e as { status?: number }).status !== 404) throw e;
+  });
+  if (everyMin === null) return;
+  await kube.call('POST', CRON_PATH, {
+    apiVersion: 'batch/v1',
+    kind: 'CronJob',
+    metadata: { name: 'shop-api-restart', namespace: WG },
+    spec: {
+      schedule: cronSchedule(cronEvery(everyMin), new Date()),
+      timeZone: 'Etc/UTC',
+      concurrencyPolicy: 'Forbid',
+      successfulJobsHistoryLimit: 1,
+      failedJobsHistoryLimit: 1,
+      jobTemplate: {
+        spec: {
+          backoffLimit: 0,
+          ttlSecondsAfterFinished: 300,
+          template: {
+            metadata: { labels: { app: 'shop-api-restart' } },
+            spec: {
+              serviceAccountName: 'shop-api-restart',
+              restartPolicy: 'Never',
+              initContainers: [{ name: 'restart', image: KUBECTL_IMAGE, args: ['rollout', 'restart', 'deployment/shop-api', '-n', WG] }],
+              containers: [{ name: 'record', image: KUBECTL_IMAGE, args: ['create', '-f', '/event/event.yaml'], volumeMounts: [{ name: 'event', mountPath: '/event' }] }],
+              volumes: [{ name: 'event', configMap: { name: 'shop-api-restart-event' } }],
+            },
+          },
+        },
+      },
+    },
+  });
 }
 
 async function setStatementTimeout(sec: number): Promise<void> {
@@ -292,6 +339,9 @@ async function startRun(r: Run, start: SystemState, sc: Scenario, warmupMs: numb
       if (prev.indexPresent) await setIndex(true);
       if (prev.pgBouncer) await setPooler(1);
       else await setPooler(0);
+      await setCache(prev.cache === 'naive-5min'); // a new pod is a cold cache
+      await setRestartSchedule(prev.restartEveryMin);
+      clientBackoff = prev.clientBackoff;
       await writeConfig(prev);
       state = prev;
       await deployShop(prev);
@@ -330,8 +380,14 @@ function planTransitions(prev: SystemState, next: SystemState): Transition[] {
   if (index.length) out.push({ kind: 'index-build', fields: index, description: next.indexPresent ? 'CREATE INDEX CONCURRENTLY on reservations(sku, status)' : 'DROP INDEX CONCURRENTLY', durationSec: next.indexPresent ? 90 : 5 });
   const pooler = changed('pgBouncer');
   if (pooler.length) out.push({ kind: next.pgBouncer ? 'pooler-start' : 'pooler-stop', fields: pooler, description: next.pgBouncer ? 'PgBouncer starts; shop-api switches to it when it is ready' : 'shop-api switches back to Postgres; PgBouncer is removed', durationSec: 60 });
-  const config = changed('poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'paymentFlow', 'paymentGuard', 'paymentIdempotency');
+  const side = changed('cache');
+  if (side.length) out.push({ kind: 'sidecar', fields: side, description: next.cache === 'none' ? 'shop-api stops using Redis, then it is removed' : 'Redis starts; shop-api uses it when its configuration reaches the pods; the cache starts cold', durationSec: 60 });
+  const config = changed('poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'paymentFlow', 'paymentGuard', 'paymentIdempotency', 'admissionRps', 'clientBackoff');
   if (config.length) out.push({ kind: 'config-rollout', fields: config, description: 'ConfigMap changed; mounted files reach pods on the kubelet sync period', durationSec: 60 });
+  if (prev.restartEveryMin !== next.restartEveryMin) {
+    const every = next.restartEveryMin === null ? null : cronEvery(next.restartEveryMin);
+    out.push({ kind: 'restart-schedule', fields: ['restartEveryMin'], description: every === null ? 'CronJob shop-api-restart deleted' : `CronJob shop-api-restart runs every ${every} min${every === next.restartEveryMin ? '' : ` (the closest interval a cron schedule can express to ${next.restartEveryMin})`}`, durationSec: 0 });
+  }
   return out;
 }
 
@@ -341,22 +397,30 @@ async function applyState(next: SystemState): Promise<Transition[]> {
     const prev = state ?? next;
     const t = planTransitions(prev, next);
     const poolerOp = t.find((x) => x.kind === 'pooler-start' || x.kind === 'pooler-stop');
-    if (t.some((x) => x.kind === 'config-rollout') && !poolerOp) await writeConfig(next);
-    if (t.some((x) => x.kind === 'config-rollout') && poolerOp) await writeConfig({ ...next, pgBouncer: prev.pgBouncer });
+    const cacheOp = t.find((x) => x.kind === 'sidecar');
+    // the limit is shared by the pods, so a change of replica count changes each pod's share: it goes into the configuration too
+    const configChange = t.some((x) => x.kind === 'config-rollout') || (next.admissionRps !== null && prev.replicas !== next.replicas);
+    if (configChange) await writeConfig({ ...next, pgBouncer: poolerOp ? prev.pgBouncer : next.pgBouncer, cache: cacheOp ? prev.cache : next.cache });
+    clientBackoff = next.clientBackoff;
+    if (prev.restartEveryMin !== next.restartEveryMin) await setRestartSchedule(next.restartEveryMin);
     if (prev.sqlTimeoutSec !== next.sqlTimeoutSec) await setStatementTimeout(next.sqlTimeoutSec);
     if (t.some((x) => x.kind === 'rolling-deploy' || x.kind === 'scale') || !state) await deployShop(next);
     // slow, real operations run in the background; `settled` stays false until they are over
-    if (t.some((x) => x.kind === 'database-restart' || x.kind === 'index-build' || x.kind === 'pooler-start' || x.kind === 'pooler-stop')) {
+    if (t.some((x) => x.kind === 'database-restart' || x.kind === 'index-build' || x.kind === 'pooler-start' || x.kind === 'pooler-stop' || x.kind === 'sidecar')) {
       void track(async () => {
         try {
           if (t.some((x) => x.kind === 'database-restart')) await configureDatabase(next.postgresMaxConnections, next.dbSize);
           if (t.some((x) => x.kind === 'index-build')) await setIndex(next.indexPresent);
-          if (poolerOp?.kind === 'pooler-start') {
-            await setPooler(1);
-            await writeConfig(next); // shop-api follows once PgBouncer accepts connections
-          } else if (poolerOp) {
-            await writeConfig(next);
-            await sleep(75000); // let the mounted file reach every pod before PgBouncer goes away
+          // what starts is started first, then shop-api is pointed at it; what stops is left out of the configuration first, and removed once every pod has it
+          if (cacheOp && next.cache !== 'none') await setCache(true);
+          if (poolerOp?.kind === 'pooler-start') await setPooler(1);
+          if (cacheOp || poolerOp) await writeConfig(next);
+          if (cacheOp && next.cache === 'none') {
+            await sleep(75000);
+            await setCache(false);
+          }
+          if (poolerOp?.kind === 'pooler-stop') {
+            await sleep(75000);
             await setPooler(0);
           }
         } catch (e) {
@@ -448,6 +512,8 @@ createServer(async (req, res) => {
   const path = url.pathname.replace(/\/+$/, '') || '/';
   try {
     if (req.method === 'GET' && path === '/health') return send(res, 200, { status: 'ok', runId: run?.id ?? null });
+    // how the customers' clients behave when a request fails; the load generator reads this every few seconds
+    if (req.method === 'GET' && path === '/client-config') return send(res, 200, { clientBackoff });
     if (req.method === 'GET' && path === '/state') {
       if (!run) return send(res, 404, { error: 'no run is active; POST /run first' });
       return send(res, 200, await status());

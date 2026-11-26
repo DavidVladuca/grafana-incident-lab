@@ -150,3 +150,4 @@ Grafana has two provisioned folders. **WinterGear** holds the four dashboards pl
 - `npm run real:smoke` — plays the start of incident 1 on the real backend (about 11 minutes) and checks metrics, logs, traces, the real OOMKilled, the rollback and the giveaway scan. Needs `obs:up` and `real:up`.
 - `npm run real:smoke:x5` — incident 2 at ×5 on the real backend (about 6 minutes): saturated database, then the index build.
 - `npm run real:smoke:mech` — the mechanisms of incidents 2 and 3 on the real backend at ×1 (about 10 minutes): index build, Postgres restart, PgBouncer, slow provider, guard and short transaction. Needs `obs:up` and `real:up`.
+- `npm run real:smoke:controls` — the cache (Redis, one shared expiry), the checkout limiter, client retries with and without back-off, the statement timeout and the rolling-restart CronJob on the real backend at ×1 (about 15 minutes). Needs `obs:up` and `real:up`.
