@@ -1,5 +1,6 @@
 // CLI behind the game:* npm scripts: node server/scripts/game.mjs <up|down|play> [options]
-//   up      start the game-controller container (profile `game`; expects obs:up and sim:up first)
+//   up      start the game-controller container (profile `game`; expects obs:up and sim:up first, or real:up with --backend real)
+//             --backend sim|real   which backend the controller drives (default sim); see docs/backend-api.md
 //   down    stop it
 //   play    play one game through the controller's HTTP API and print a transcript
 //             --choices c1,c1,c1        the choice picked in each incident (default: the path that ends Resilient)
@@ -19,9 +20,16 @@ ensureEnv();
 const env = loadEnv();
 const base = `http://127.0.0.1:${env.CONTROLLER_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const backend = opt('backend') ?? 'sim';
+if (!['sim', 'real'].includes(backend)) {
+  console.error('--backend must be sim or real');
+  process.exit(2);
+}
+// the controller runs in Docker on the stack network: the kind node is on it too, and publishes lab-operator on its node port
+const BACKEND = { sim: { url: 'http://telemetry-sim:4400', hostPort: env.SIM_PORT, start: 'npm run sim:up' }, real: { url: 'http://prod-control-plane:30410', hostPort: 4410, start: 'npm run real:up' } }[backend];
 
 function docker(args) {
-  const r = spawnSync('docker', ['compose', '--env-file', envFile, '-f', composeFile, '--profile', 'game', ...args], { stdio: 'inherit' });
+  const r = spawnSync('docker', ['compose', '--env-file', envFile, '-f', composeFile, '--profile', 'game', ...args], { stdio: 'inherit', env: { ...process.env, BACKEND_URL: BACKEND.url } });
   if (r.error) {
     console.error(`Could not run docker: ${r.error.message}. Is Docker Desktop installed and running?`);
     process.exit(1);
@@ -50,11 +58,18 @@ const show = (title, data) => {
 
 switch (cmd) {
   case 'up': {
-    try {
-      const r = await fetch(`http://127.0.0.1:${env.SIM_PORT}/health`, { signal: AbortSignal.timeout(3000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    } catch {
-      console.error('telemetry-sim is not reachable. Start it first: npm run obs:up, then npm run sim:up');
+    // a backend that was just started needs a moment (the real one is reached through the kind node's port)
+    let reachable = false;
+    for (let i = 0; i < 20 && !reachable; i++) {
+      try {
+        reachable = (await fetch(`http://127.0.0.1:${BACKEND.hostPort}/health`, { signal: AbortSignal.timeout(3000) })).ok;
+      } catch {
+        /* not yet */
+      }
+      if (!reachable) await sleep(1500);
+    }
+    if (!reachable) {
+      console.error(`The ${backend} backend is not reachable on port ${BACKEND.hostPort}. Start it first: npm run obs:up, then ${BACKEND.start}`);
       process.exit(1);
     }
     const s = docker(['up', '-d', 'game-controller']);
@@ -73,7 +88,7 @@ switch (cmd) {
       }
       await sleep(1000);
     }
-    console.log(`game-controller is up: API at ${base}`);
+    console.log(`game-controller is up: API at ${base}, backend ${backend} (${BACKEND.url})`);
     break;
   }
   case 'down':

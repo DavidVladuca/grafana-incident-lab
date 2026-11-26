@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && tsc -p server/sim/tsconfig.json && tsc -p server/controller/tsconfig.json && tsc -p server/real/tsconfig.json && tsc -p test/lab/tsconfig.json && vite build && node server/scripts/scan-bundle.mjs",
+    "build": "tsc -b && tsc -p server/sim/tsconfig.json && tsc -p server/controller/tsconfig.json && tsc -p server/real/tsconfig.json && tsc -p test/lab/tsconfig.json && tsc -p test/backend/tsconfig.json && vite build && node server/scripts/scan-bundle.mjs",
     "preview": "vite preview",
     "obs:up": "node server/scripts/obs.mjs up",
     "obs:down": "node server/scripts/obs.mjs down",
@@ -36,7 +36,8 @@
     "game:dev": "node --watch server/controller/main.ts",
     "game:play": "node server/scripts/game.mjs play",
     "dashboards:build": "node server/scripts/build-player-dashboards.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:backend:real": "node server/scripts/test-backend-real.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",

@@ -1,12 +1,12 @@
 // lab-operator: the real backend's control API. It implements telemetry-sim's control API (POST /run, GET|PUT /state, PUT /scenario,
 // POST /scenario/preset/:name, POST /stop, GET /health) by reconciling a SystemState into the cluster, the database and the load generator.
-// Every field it accepts is a real operation: a rollout, a scale, a ConfigMap change. Item 3 of step 5 implements release, memoryLeak,
-// replicas, memoryMiB, poolPerReplica, sqlTimeoutSec and paymentProvider; changing any other field is answered with HTTP 501.
+// Every field it accepts is a real operation: a rollout, a scale, a ConfigMap change, a SQL statement, a CronJob. The API is written down
+// in docs/backend-api.md and checked against both backends by test/backend/contract.test.ts.
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import pg from 'pg';
 
-import { INITIAL_STATE, PRESET_NAMES, STATE_FIELDS, presetScenario, validateScenario, validateState, type Scenario, type SystemState } from '../../../src/sim/contract.ts';
+import { INITIAL_STATE, PRESET_NAMES, presetScenario, validateScenario, validateState, type Scenario, type SystemState } from '../../../src/sim/contract.ts';
 import { RELEASE_VERSIONS } from '../../sim/releases.ts';
 import { Kube } from './k8s.ts';
 
@@ -22,9 +22,9 @@ const SEED_RESERVATIONS = Number(process.env.SEED_RESERVATIONS ?? 250000);
 const PG_HOST = process.env.PGHOST ?? `postgres.${WG}.svc.cluster.local`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Fields the operator can apply to the running cluster so far. Everything else must equal what is deployed. */
-const SUPPORTED = new Set<string>(['release', 'memoryLeak', 'replicas', 'memoryMiB', 'poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'indexPresent', 'postgresMaxConnections', 'dbSize', 'pgBouncer', 'paymentFlow', 'paymentGuard', 'paymentIdempotency', 'cache', 'admissionRps', 'clientBackoff', 'restartEveryMin']);
 const DB_SIZES = { standard: { cpu: '4', memory: '1Gi' }, large: { cpu: '8', memory: '2Gi' } } as const;
+/** A changed ConfigMap reaches a pod's mounted file on the kubelet's sync (about a minute, up to two), and the app re-reads it every 5 s. */
+const CONFIG_PROPAGATION_SEC = 90;
 const INDEX_NAME = 'reservations_sku_status_idx';
 
 interface Transition {
@@ -58,6 +58,7 @@ let scenario: Scenario | null = null;
 let transitions: Transition[] = [];
 let lastApplyAt = 0;
 let working = 0; // operations in progress
+let stopped = false; // POST /stop: no traffic, no new work until the next POST /run
 let clientBackoff = false; // customers' retry behaviour; the load generator reads it from GET /client-config
 
 async function track<T>(fn: () => Promise<T>): Promise<T> {
@@ -383,7 +384,7 @@ function planTransitions(prev: SystemState, next: SystemState): Transition[] {
   const side = changed('cache');
   if (side.length) out.push({ kind: 'sidecar', fields: side, description: next.cache === 'none' ? 'shop-api stops using Redis, then it is removed' : 'Redis starts; shop-api uses it when its configuration reaches the pods; the cache starts cold', durationSec: 60 });
   const config = changed('poolPerReplica', 'sqlTimeoutSec', 'paymentProvider', 'paymentFlow', 'paymentGuard', 'paymentIdempotency', 'admissionRps', 'clientBackoff');
-  if (config.length) out.push({ kind: 'config-rollout', fields: config, description: 'ConfigMap changed; mounted files reach pods on the kubelet sync period', durationSec: 60 });
+  if (config.length) out.push({ kind: 'config-rollout', fields: config, description: 'ConfigMap changed; mounted files reach pods on the kubelet sync period', durationSec: CONFIG_PROPAGATION_SEC });
   if (prev.restartEveryMin !== next.restartEveryMin) {
     const every = next.restartEveryMin === null ? null : cronEvery(next.restartEveryMin);
     out.push({ kind: 'restart-schedule', fields: ['restartEveryMin'], description: every === null ? 'CronJob shop-api-restart deleted' : `CronJob shop-api-restart runs every ${every} min${every === next.restartEveryMin ? '' : ` (the closest interval a cron schedule can express to ${next.restartEveryMin})`}`, durationSec: 0 });
@@ -439,7 +440,9 @@ async function applyState(next: SystemState): Promise<Transition[]> {
 // ------------------------------------------------------------------------------------------------ status
 async function status() {
   const pods = await kube.listPods(WG, 'app=shop-api');
-  const settledNow = run?.phase === 'running' && working === 0 && (await Promise.all([kube.deploymentSettled(WG, 'shop-api'), kube.deploymentSettled(LAB, 'otel-agent'), postgresSettled()])).every(Boolean);
+  // a configuration change has not reached every pod until the sync period is over, whatever Kubernetes says about the Deployment
+  const configSettling = transitions.some((t) => t.kind === 'config-rollout') && Date.now() < lastApplyAt + CONFIG_PROPAGATION_SEC * 1000;
+  const settledNow = run?.phase === 'running' && !configSettling && working === 0 && (await Promise.all([kube.deploymentSettled(WG, 'shop-api'), kube.deploymentSettled(LAB, 'otel-agent'), postgresSettled()])).every(Boolean);
   const maxSec = Math.max(0, ...transitions.map((t) => t.durationSec));
   return {
     runId: run?.id ?? null,
@@ -453,7 +456,7 @@ async function status() {
     settled: settledNow,
     appliedAt: lastApplyAt ? new Date(lastApplyAt).toISOString() : null,
     settledAt: transitions.length ? new Date(lastApplyAt + maxSec * 1000).toISOString() : null,
-    running: true,
+    running: !stopped,
     runtime: {
       pods: pods.items.map((p: any) => ({
         name: p.metadata.name,
@@ -511,7 +514,7 @@ createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname.replace(/\/+$/, '') || '/';
   try {
-    if (req.method === 'GET' && path === '/health') return send(res, 200, { status: 'ok', runId: run?.id ?? null });
+    if (req.method === 'GET' && path === '/health') return send(res, 200, { status: stopped ? 'stopped' : 'ok', runId: run?.id ?? null });
     // how the customers' clients behave when a request fails; the load generator reads this every few seconds
     if (req.method === 'GET' && path === '/client-config') return send(res, 200, { clientBackoff });
     if (req.method === 'GET' && path === '/state') {
@@ -548,12 +551,13 @@ createServer(async (req, res) => {
       const now = Date.now();
       const r: Run = { id: typeof body.runId === 'string' ? body.runId : newRunId(now), token: ++counter, phase: 'resetting', startedAt: now, warmupEndsAt: null, error: null };
       run = r;
+      stopped = false;
       transitions = [];
       void startRun(r, start, sc, (wm as number) * 60_000);
       return send(res, 200, { runId: r.id, seed: body.seed ?? now, state: start, scenario: sc, backfillMinutes: bf, warmupMinutes: wm, startedAt: new Date(now).toISOString(), transitions: [] });
     }
     if (req.method === 'POST' && path === '/stop') {
-      run = null;
+      stopped = true;
       await kube.scaleDeployment(LAB, 'k6', 0).catch(() => {});
       return send(res, 200, { status: 'stopped' });
     }
@@ -562,8 +566,6 @@ createServer(async (req, res) => {
       const v = validateState(await readBody(req));
       if (!v.ok) return send(res, 400, { errors: v.errors });
       if (run.phase !== 'running') return send(res, 409, { error: `the run is ${run.phase}; the cluster is not ready for a change yet` });
-      const unsupported = STATE_FIELDS.filter((f) => !SUPPORTED.has(f) && state && state[f] !== v.value[f]);
-      if (unsupported.length) return send(res, 501, { errors: [`the real backend cannot change ${unsupported.join(', ')} yet`] });
       return send(res, 200, { runId: run.id, transitions: await applyState(v.value) });
     }
     if (req.method === 'PUT' && path === '/scenario') {
@@ -610,7 +612,7 @@ async function reconciliationPending(): Promise<number> {
 }
 
 async function pushReconciliation(): Promise<void> {
-  if (run?.phase !== 'running') return;
+  if (run?.phase !== 'running' || stopped) return;
   const value = await reconciliationPending();
   const now = String(BigInt(Date.now()) * 1_000_000n);
   const attr = (key: string, v: string) => ({ key, value: { stringValue: v } });

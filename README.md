@@ -8,7 +8,7 @@ Needs Node 24 and Docker Desktop (about 6 GB of memory for Docker).
 
 ```
 npm install
-npm run lab:up       # the stack (Grafana, Prometheus, Loki, Tempo), the telemetry generator and the game controller; waits until all are ready (about a minute)
+npm run lab:up       # (add `-- --backend real` for the real system on a local Kubernetes cluster, see server/README.md) the stack (Grafana, Prometheus, Loki, Tempo), the telemetry generator and the game controller; waits until all are ready (about a minute)
 npm run dev          # the lab UI on http://localhost:5173
 ```
 

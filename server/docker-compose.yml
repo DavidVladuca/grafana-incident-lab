@@ -125,7 +125,8 @@ services:
     working_dir: /app
     command: ["node", "/app/server/controller/main.ts"]
     environment:
-      SIM_URL: http://telemetry-sim:4400
+      # the backend the game runs on: the generator, or lab-operator (see docs/backend-api.md); `npm run lab:up -- --backend real` sets it
+      SIM_URL: ${BACKEND_URL:-http://telemetry-sim:4400}
       PROMETHEUS_URL: http://prometheus:9090
       CONTROLLER_BIND: 0.0.0.0
       CONTROLLER_PORT: "4500"
