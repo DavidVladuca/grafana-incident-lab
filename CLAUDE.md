@@ -24,6 +24,11 @@ The fake shop is built **in this repo as a separate entry point**, shown inside 
 
 The shop calls a small fake API (`/api/products`, `/api/checkout`) that reads sim state and injects errors or delay. Lab and shop communicate via `postMessage` / `BroadcastChannel`. Applying a remediation updates the sim and the shop recovers. Later the fake API can be swapped for a real backend that emits metrics to Grafana without changing shop UI.
 
+For a more detailed overview of the project architecture, incident progression,
+decision paths, intermediary nodes, and persistent consequences, consult
+`ARCHITECTURE.md` when working on incident-related functionality or making
+architectural changes.
+
 ## Git workflow (hard rules)
 Two-person team, no PRs. These rules are not optional:
 - **Commit and push straight to `main`.** Do not create PRs or feature branches. A branch is allowed only for a throwaway experiment, and only when asked.
