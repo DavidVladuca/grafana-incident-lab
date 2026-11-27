@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { startIncident } from './sim/state';
-import { incidents, investigationSteps, problemTree } from './data/incidents';
+import { incidents, investigationSteps } from './data/incidents';
 import { Header } from './components/Header';
 import { BrowserPanel } from './components/BrowserPanel';
 import { IncidentPanel } from './components/IncidentPanel';
 import { InvestigationBar } from './components/InvestigationBar';
 import { RemediationBar } from './components/RemediationBar';
+import { ReportIssue } from './components/ReportIssue';
 import { StartScreen } from './components/StartScreen';
 
 /** Each incident starts in investigation; submitting a report moves it to repairing. */
@@ -15,9 +16,10 @@ export default function App() {
   const [started, setStarted] = useState(false);
   const [activeIndex] = useState(0);
   const [stage, setStage] = useState<Stage>('investigation');
-  const [reportedProblemId, setReportedProblemId] = useState<string | null>(null);
-  // Incremented each time "Report issue" is pressed so the browser opens/focuses the report tab.
-  const [reportRequest, setReportRequest] = useState(0);
+  const [reportOpen, setReportOpen] = useState(false);
+  // The diagnosis picked on the report page, and the one submitted. Both belong to the current incident.
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [reportedId, setReportedId] = useState<string | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
 
   const incident = incidents[activeIndex];
@@ -27,10 +29,18 @@ export default function App() {
     if (started) startIncident(incident.id);
   }, [started, incident.id]);
 
-  const submitReport = (problemId: string) => {
-    setReportedProblemId(problemId);
+  // A new incident starts with a closed, empty report.
+  useEffect(() => {
+    setReportOpen(false);
+    setPickedId(null);
+    setReportedId(null);
+  }, [incident.id]);
+
+  const submitReport = (diagnosisId: string) => {
+    setReportedId(diagnosisId);
     setStage('repairing');
   };
+  const closeReport = useCallback(() => setReportOpen(false), []);
 
   if (!started) {
     return (
@@ -45,22 +55,26 @@ export default function App() {
     <div className="app">
       <Header total={incidents.length} activeIndex={activeIndex} />
 
-      <main className="workspace">
-        <BrowserPanel
-          incident={incident}
-          problems={problemTree}
-          reportRequest={reportRequest}
-          reportedProblemId={reportedProblemId}
-          onSubmitReport={submitReport}
-        />
+      {/* The report page covers the workspace; the shop stays loaded underneath. */}
+      <main className={`workspace${reportOpen ? ' workspace--report' : ''}`}>
+        <BrowserPanel />
         <IncidentPanel incident={incident} />
+        {reportOpen && (
+          <ReportIssue
+            selectedId={pickedId}
+            onSelect={setPickedId}
+            submittedId={reportedId}
+            onSubmit={submitReport}
+            onClose={closeReport}
+          />
+        )}
       </main>
 
       {stage === 'investigation' ? (
         <InvestigationBar
           steps={investigationSteps}
           activeStep={0}
-          onReport={() => setReportRequest((n) => n + 1)}
+          onReport={() => setReportOpen(true)}
         />
       ) : (
         <RemediationBar

@@ -34,12 +34,12 @@ The button opens a player dashboard in a new tab, showing the current run.
 
 One larger page, identical in every stage and incident.
 
-- [ ] List all 30 entries of `designMeta.diagnosisDefinitions` in their 6 categories. This covers every authored path, including intermediaries.
-- [ ] Put only ID, category, label and a neutral description in `src/data/`. The UI must not import the design JSON, which holds the answers. Descriptions for all 30 labels exist in `38f502b:src/data/catalog.ts`.
-- [ ] Give the page the whole workspace (browser panel and incident panel), with a close button back to the shop. Lay categories out in columns, with search and a fixed footer holding the selection and **Submit**.
-- [ ] Remove incident-specific text from the page. Clear the selection when the incident changes.
-- [ ] Leave room for the three verdicts (correct, close, wrong); until stage 4 any submission is accepted, as today.
-- [ ] Add a test: the list matches the design's IDs and labels, and the bundle contains no answer keys.
+- [x] List all 30 entries of `designMeta.diagnosisDefinitions` in their 6 categories. This covers every authored path, including intermediaries.
+- [x] Put only ID, category, label and a neutral description in `src/data/`. The UI must not import the design JSON, which holds the answers. Descriptions for all 30 labels exist in `38f502b:src/data/catalog.ts`.
+- [x] Give the page the whole workspace (browser panel and incident panel), with a close button back to the shop. Lay categories out in columns, with search and a fixed footer holding the selection and **Submit**.
+- [x] Remove incident-specific text from the page. Clear the selection when the incident changes.
+- [x] Leave room for the three verdicts (correct, close, wrong); until stage 4 any submission is accepted, as today.
+- [x] Add a test: the list matches the design's IDs and labels, and the bundle contains no answer keys.
 
 **Done when:** all 30 entries are selectable, the page is usable at 1280×720 and wider, and it looks the same whatever the incident.
 

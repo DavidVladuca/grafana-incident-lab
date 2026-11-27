@@ -12,11 +12,12 @@ Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), 
 
 ## Layout
 - `src/App.tsx` — top-level state: active incident, chosen remediation per incident
-- `src/components/` — `StartScreen`, `Header`, `BrowserPanel` (mock browser), `IncidentPanel`, `RemediationBar`, `LabLogo`
+- `src/components/` — `StartScreen`, `Header`, `BrowserPanel` (mock browser), `IncidentPanel`, `InvestigationBar`, `ReportIssue` (covers the workspace), `RemediationBar`, `LabLogo`
 - `src/game/services.ts` — start page health checks (through the Vite proxy in `vite.config.ts`) and the Open Grafana address
 - `server/scripts/build-player-dashboards.mjs` — generates the player dashboards (`npm run dashboards:build`), linted by `test/lab/dashboards.test.ts`
 - `src/data/incidents.ts` — mock incidents/reviews/options; to be replaced by real simulation state
 - `src/data/start.ts` — start page text
+- `src/data/diagnoses.ts` — the Report issue list: IDs, names and neutral descriptions, mirroring the design (checked by `test/lab/diagnoses.test.ts`)
 - `src/styles.css` — single global stylesheet for the lab
 - `src/shop/` — the shop, a separate entry point (`shop.html`) shown inside `BrowserPanel` via an iframe
 - `src/sim/` — `contract.ts` (system state and scenario types, shared with the generator) and `state.ts` (the shop's in-browser state)
