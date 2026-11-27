@@ -61,7 +61,7 @@ describe('rolling deploy', () => {
     const ev = logsOf(h.sink, 'k8s-events').filter((l) => l.timeMs >= deployAt);
     expect(ev.filter((l) => l.body.startsWith('Scaled up replica set'))).toHaveLength(2);
     expect(ev.filter((l) => l.body.startsWith('Scaled down replica set'))).toHaveLength(2);
-    expect(ev.some((l) => l.body.includes('Started container shop-api'))).toBe(true);
+    expect(ev.some((l) => l.body === 'Container started')).toBe(true);
   });
 
   it('takes 4 replicas about twice as long as 2', async () => {
