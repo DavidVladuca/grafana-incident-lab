@@ -1,7 +1,5 @@
-import { useEffect, useState } from 'react';
 import { ArrowUpRight, Clock3, SquareArrowUpRight, Star, UserRound } from 'lucide-react';
-import type { Brief } from '../data/briefs';
-import type { Review } from '../game/reviews';
+import type { Incident, Review } from '../data/incidents';
 import { LabLogo } from './LabLogo';
 
 function Stars({ rating }: { rating: number }) {
@@ -23,13 +21,7 @@ function Stars({ rating }: { rating: number }) {
   );
 }
 
-/** "just now", "3 min ago" */
-export function ago(ms: number): string {
-  const minutes = Math.floor(ms / 60_000);
-  return minutes < 1 ? 'just now' : `${minutes} min ago`;
-}
-
-function ReviewItem({ review, now }: { review: Review; now: number }) {
+function ReviewItem({ review }: { review: Review }) {
   return (
     <li className="review">
       <span className="review__avatar" style={{ background: review.color }}>
@@ -38,7 +30,7 @@ function ReviewItem({ review, now }: { review: Review; now: number }) {
       <div>
         <div className="review__top">
           <Stars rating={review.rating} />
-          <span className="review__time">{ago(now - review.createdAt)}</span>
+          <span className="review__time">{review.minutesAgo} min ago</span>
         </div>
         <p className="review__text">{review.text}</p>
       </div>
@@ -46,27 +38,13 @@ function ReviewItem({ review, now }: { review: Review; now: number }) {
   );
 }
 
-interface IncidentPanelProps {
-  brief: Brief;
-  reviews: Review[];
-  /** When this browser first saw the incident (ms since epoch). */
-  since: number | null;
-  onOpenGrafana: () => void;
-}
-
-export function IncidentPanel({ brief, reviews, since, onOpenGrafana }: IncidentPanelProps) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 15_000);
-    return () => window.clearInterval(t);
-  }, []);
-
+export function IncidentPanel({ incident }: { incident: Incident }) {
   return (
     <aside className="incident">
       <h1 className="incident__title">
-        Incident {brief.number} — {brief.title}
+        Incident {incident.number} — {incident.title}
       </h1>
-      <p className="incident__summary">{brief.summary}</p>
+      <p className="incident__summary">{incident.summary}</p>
 
       <div className="incident__divider incident__divider--top" />
 
@@ -75,20 +53,20 @@ export function IncidentPanel({ brief, reviews, since, onOpenGrafana }: Incident
           <SquareArrowUpRight className="meta__icon" size={17} strokeWidth={1.6} />
           <span className="meta__label">Impact</span>
         </dt>
-        <dd>{brief.impact}</dd>
+        <dd>{incident.impact}</dd>
         <dt>
           <Clock3 className="meta__icon" size={17} strokeWidth={1.6} />
           <span className="meta__label">Reported</span>
         </dt>
-        <dd>{since === null ? '—' : ago(now - since)}</dd>
+        <dd>{incident.reported}</dd>
         <dt>
           <UserRound className="meta__icon" size={17} strokeWidth={1.6} />
           <span className="meta__label">Affects</span>
         </dt>
-        <dd>{brief.affects}</dd>
+        <dd>{incident.affects}</dd>
       </dl>
 
-      <button className="grafana-btn" onClick={onOpenGrafana}>
+      <button className="grafana-btn">
         <LabLogo size={18} className="grafana-btn__logo" />
         <span className="grafana-btn__label">Open Grafana</span>
         <ArrowUpRight size={20} strokeWidth={2} />
@@ -98,15 +76,11 @@ export function IncidentPanel({ brief, reviews, since, onOpenGrafana }: Incident
 
       <section className="reviews">
         <h2 className="reviews__title">User reviews</h2>
-        {reviews.length === 0 ? (
-          <p className="reviews__empty">No new reviews yet. They appear as customers use the shop.</p>
-        ) : (
-          <ul className="reviews__list">
-            {reviews.map((review) => (
-              <ReviewItem key={review.id} review={review} now={now} />
-            ))}
-          </ul>
-        )}
+        <ul className="reviews__list">
+          {incident.reviews.map((review) => (
+            <ReviewItem key={review.id} review={review} />
+          ))}
+        </ul>
       </section>
     </aside>
   );

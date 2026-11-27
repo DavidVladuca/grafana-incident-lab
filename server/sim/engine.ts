@@ -239,7 +239,7 @@ export class Engine {
         this.pgbReg = new MetricRegistry(PGBOUNCER_SOURCE, at);
         this.nextPgbStats = at + CAL.pgbouncer.statsLogSec * 1000;
         this.logs.push(pgbouncerLog(at, 'INFO', 'LOG  process up: PgBouncer 1.23.1, libevent 2.1.12-stable (epoll), adns: c-ares 1.27.0, tls: OpenSSL 3.3.2'));
-        this.topologyEvent(at, 'pgbouncer-0', 'Container started');
+        this.topologyEvent(at, 'pgbouncer-0', 'Started container pgbouncer');
       });
     } else if (prev.pgBouncer && !next.pgBouncer) {
       infra.pgBouncer = false;
@@ -255,7 +255,7 @@ export class Engine {
         infra.cacheSinceMs = at;
         this.redisReg = new MetricRegistry(REDIS_SOURCE, at);
         this.logs.push(redisLog(at, 'INFO', 'Ready to accept connections tcp'));
-        this.topologyEvent(at, 'redis-0', 'Container started');
+        this.topologyEvent(at, 'redis-0', 'Started container redis');
       });
     } else if (prev.cache !== 'none' && next.cache === 'none') {
       infra.cache = 'none';
@@ -733,19 +733,13 @@ export class Engine {
 
   status() {
     const rt = this.topology.rt;
-    // The latest applied state has finished playing out once its longest planned transition is over.
-    const last = this.transitionLog.at(-1);
-    const settleMs = last ? last.atMs + Math.max(0, ...last.transitions.map((t) => t.durationSec)) * 1000 : 0;
     return {
       runId: this.runId,
       seed: this.seed,
       time: new Date(this.lastTickEnd).toISOString(),
       state: this.state,
       scenario: this.scenario,
-      transitions: last?.transitions ?? [],
-      /** True once the transitions of the last applied state are over (used by the game controller). */
-      settled: this.lastTickEnd >= settleMs,
-      settledAt: last && last.transitions.length ? new Date(settleMs).toISOString() : null,
+      transitions: this.transitionLog.at(-1)?.transitions ?? [],
       runtime: {
         trafficRps: Math.round(this.lastRates.total),
         requests: this.stats,

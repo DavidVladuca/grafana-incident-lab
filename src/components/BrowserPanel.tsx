@@ -16,7 +16,8 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { ReportIssue, type ReportIssueProps } from './ReportIssue';
+import type { Incident, ProblemNode } from '../data/incidents';
+import { ReportIssue } from './ReportIssue';
 
 // Shop tabs host the fake shop (shop.html) in an iframe. The shop reports its hash
 // route + title via postMessage so the URL bar and tab title follow along.
@@ -97,13 +98,21 @@ function parseAddress(input: string): string | null {
 }
 
 interface BrowserPanelProps {
-  /** Props of the "Report issue" page (the current incident and its diagnosis state). */
-  report: ReportIssueProps;
+  incident: Incident;
+  problems: ProblemNode[];
   /** Changes every time "Report issue" is pressed: opens (or focuses) the report tab. */
   reportRequest: number;
+  reportedProblemId: string | null;
+  onSubmitReport: (problemId: string) => void;
 }
 
-export function BrowserPanel({ report, reportRequest }: BrowserPanelProps) {
+export function BrowserPanel({
+  incident,
+  problems,
+  reportRequest,
+  reportedProblemId,
+  onSubmitReport,
+}: BrowserPanelProps) {
   const [tabs, setTabs] = useState<BrowserTab[]>(initialTabs);
   const [activeId, setActiveId] = useState<number | null>(1);
   const nextId = useRef(initialTabs.length + 1);
@@ -118,9 +127,7 @@ export function BrowserPanel({ report, reportRequest }: BrowserPanelProps) {
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
   const isShop = activeTab?.kind === 'shop';
-  // The report page's address follows the incident.
-  const reportUrl = `https://oncall.wintergear.com/report/incident-${report.incidentNumber}`;
-  const activeAddress = activeTab ? (activeTab.kind === 'report' ? reportUrl : tabAddress(activeTab)) : '';
+  const activeAddress = activeTab ? tabAddress(activeTab) : '';
 
   const updateTab = (id: number, update: (t: BrowserTab) => BrowserTab) =>
     setTabs((prev) => prev.map((t) => (t.id === id ? update(t) : t)));
@@ -140,7 +147,7 @@ export function BrowserPanel({ report, reportRequest }: BrowserPanelProps) {
       setActiveId(existing.id);
       return;
     }
-    const tab = labTab(nextId.current++, 'report', 'Report issue', `https://oncall.wintergear.com/report/incident-${report.incidentNumber}`);
+    const tab = labTab(nextId.current++, 'report', 'Report issue', `https://incidents.wintergear.com/report/${incident.id}`);
     setTabs((prev) => [...prev, tab]);
     setActiveId(tab.id);
     // Only react to new requests, not to tab changes.
@@ -376,7 +383,12 @@ export function BrowserPanel({ report, reportRequest }: BrowserPanelProps) {
               ),
           )}
           {activeTab?.kind === 'report' ? (
-            <ReportIssue {...report} />
+            <ReportIssue
+              incident={incident}
+              problems={problems}
+              submittedId={reportedProblemId}
+              onSubmit={onSubmitReport}
+            />
           ) : (
             !isShop && (
               <div className="viewport__blank">

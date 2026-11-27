@@ -121,7 +121,7 @@ layout([
   ts('Lock wait time p95', [[`histogram_quantile(0.95, sum by (le) (rate(postgresql_lock_wait_time_seconds_bucket[${R}])))`, 'p95']], { unit: 's' }),
   ts('Sequential vs index scans per second', [[`sum by (db_collection_name) (rate(postgresql_sequential_scans_total[${R}]))`, 'seq {{db_collection_name}}'], [`sum by (db_collection_name) (rate(postgresql_index_scans_total[${R}]))`, 'index {{db_collection_name}}']], { unit: 'ops' }),
   ts('Rows scanned per second', [[`sum by (db_collection_name) (rate(postgresql_rows_scanned_total[${R}]))`, '{{db_collection_name}}']]),
-  ts('Database CPU', [[`system_cpu_utilization_ratio{job="wintergear/postgres"}`, 'cpu']], { unit: 'percentunit', max: 1 }),
+  ts('Database CPU', [[`system_cpu_utilization_ratio{service_name="postgres"}`, 'cpu']], { unit: 'percentunit', max: 1 }),
   ts('Commits / rollbacks per second', [[`sum(rate(postgresql_commits_total[${R}]))`, 'commits'], [`sum(rate(postgresql_rollbacks_total[${R}]))`, 'rollbacks']], { unit: 'ops' }),
   ts('Connections rejected, statement timeouts', [[`sum(rate(postgresql_connection_rejected_total[${R}]))`, 'rejected'], [`sum(rate(postgresql_statement_timeouts_total[${R}]))`, 'statement timeouts']], { unit: 'ops' }),
 ], 3);

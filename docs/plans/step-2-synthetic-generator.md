@@ -248,7 +248,7 @@ All logs are structured (JSON body or OTLP attributes), with `trace_id`/`span_id
 | shop-api request log | `POST /api/checkout 503 4870ms`, with `http.route`, status, duration, `retry_attempt`, `user_agent` | sampled successes (~1%) + every error and 429, up to a cap per tick |
 | shop-api app log | `Timed out acquiring connection from pool after 2000ms`; `payment authorization timed out after 2000ms`; `circuit breaker opened for payments-primary.example`; `provider returned 503`; `idempotency key reused, skipping duplicate charge` | per event, rate-limited |
 | postgres | slow query log with plan (`Seq Scan on reservations …`, `Index Scan using …`); `FATAL: sorry, too many clients already`; `ERROR: canceling statement due to statement timeout`; `process N still waiting for ShareLock on transaction … after 1000.123 ms`; `CREATE INDEX CONCURRENTLY … completed` | per event, rate-limited |
-| k8s-events | `Scaled up replica set shop-api-6d8f9c7b4 from 1 to 2`; `OOMKilled`; `Back-off restarting failed container`; `Container started`; `Rolling restart triggered by CronJob shop-api-restart` | per event |
+| k8s-events | `Scaled up replica set shop-api-6d8f9c7b4 to 2`; `OOMKilled`; `Back-off restarting failed container`; `Started container shop-api`; `Rolling restart triggered by CronJob shop-api-restart` | per event |
 | redis / pgbouncer | key expiry bursts, `no more connections allowed`, pool pinned warnings | per event |
 
 ### Traces
@@ -402,7 +402,6 @@ Found while building and verifying; the sections above were corrected where they
 - **Rate-limited requests (429) are turned away before the handler runs**, so they retain nothing and do not load the pool.
 - **Extra files:** `runner.ts`, `api.ts`, `engine.ts`, `model/stations.ts`, `emit/types.ts`, `emit/registry.ts`, `emit/sidecars.ts`, `server/scripts/build-simulator-dashboard.mjs` (see *Repository layout*). Vitest is pinned to 3.2.x because Vitest 5 needs Vite 6.4+ and the lab stays on Vite 5; TypeScript is 5.9 (`erasableSyntaxOnly` needs 5.8+).
 - **Calibration targets as measured** (`npm test`): healthy baseline checkout p95 about 0.30 s and 5xx rate about 0.01%; first OOMKilled 5.1 minutes after the deploy at 512 MiB and about 29 minutes at 2 GiB; Incident 3 provider tail 4–6 s; checkout about 100 req/s at ×5. Per-tick CPU of the generator at ×5 is about 3% of one core (virtual time runs about 30 times faster than real time).
-- **`GET /state` has `settled` and `settledAt`** (added in step 3 for the game controller): `settled` is true once the longest planned transition of the last applied state is over. It is time-based, not a pod-readiness check.
 - **Not modelled:** DNS, TLS, node-level resources, autoscaling, and any state the design does not name. `GET /state`'s `runtime` section is a debugging aid, not a contract.
 
 ## Risks
