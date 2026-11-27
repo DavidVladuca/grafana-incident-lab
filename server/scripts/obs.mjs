@@ -1,5 +1,6 @@
 // Wrapper around docker compose for the observability stack: node server/scripts/obs.mjs <up|down|reset|logs>
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { ensureEnv, envFile, composeFile } from './lib.mjs';
 
 const cmd = process.argv[2];
@@ -19,7 +20,7 @@ switch (cmd) {
   case 'up': {
     const s = docker(['up', '-d']);
     if (s !== 0) process.exit(s);
-    const w = spawnSync(process.execPath, [new URL('./wait-ready.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')], { stdio: 'inherit' });
+    const w = spawnSync(process.execPath, [fileURLToPath(new URL('./wait-ready.mjs', import.meta.url))], { stdio: 'inherit' });
     process.exit(w.status ?? 1);
     break;
   }
