@@ -1,6 +1,8 @@
-// CLI behind the lab:* npm scripts: node server/scripts/lab.mjs <up|down>
+// CLI behind the lab:* npm scripts: node server/scripts/lab.mjs <up|fresh|down>
 //   up      start the services the lab needs: the observability stack and the telemetry generator, then wait until
 //           both answer. Safe to run again.
+//   fresh   DELETE all stored telemetry and Grafana state, then start a clean lab. Run this before a real play
+//           session: Explore cannot be limited to one run, so older runs would show up next to the current one.
 //   down    stop both (keeps data).
 // Zero dependencies. The lab UI itself is separate: npm run dev (http://localhost:5173).
 import { spawnSync } from 'node:child_process';
@@ -22,6 +24,11 @@ function fail(message) {
 function dockerRunning() {
   const r = spawnSync('docker', ['info'], { stdio: 'ignore' });
   if (r.error || r.status !== 0) fail('Docker is not running. Start Docker Desktop and try again.');
+}
+
+function compose(args) {
+  const base = ['compose', '--env-file', envFile, '-f', composeFile, '--profile', 'observability', '--profile', 'sim'];
+  return spawnSync('docker', [...base, ...args], { stdio: 'inherit' }).status ?? 1;
 }
 
 function step(title, file, args) {
@@ -47,27 +54,36 @@ async function waitFor(name, url, timeoutSec = 120) {
   }
 }
 
-switch (cmd) {
-  case 'up':
-    dockerRunning();
-    step('Observability stack', 'obs.mjs', ['up']);
-    step('Telemetry generator', 'sim.mjs', ['up']);
-    console.log('\n== Waiting for everything');
-    await waitFor('Grafana', `http://127.0.0.1:${env.GRAFANA_PORT}/api/health`);
-    await waitFor('telemetry generator', `http://127.0.0.1:${env.SIM_PORT}/health`);
-    console.log(`
+async function up() {
+  step('Observability stack', 'obs.mjs', ['up']);
+  step('Telemetry generator', 'sim.mjs', ['up']);
+  console.log('\n== Waiting for everything');
+  await waitFor('Grafana', `http://127.0.0.1:${env.GRAFANA_PORT}/api/health`);
+  await waitFor('telemetry generator', `http://127.0.0.1:${env.SIM_PORT}/health`);
+  console.log(`
 The lab services are ready.
   Lab UI:   npm run dev, then open http://localhost:5173
   Grafana:  http://localhost:${env.GRAFANA_PORT}
   Stop:     npm run lab:down`);
-    break;
-  case 'down': {
+}
+
+switch (cmd) {
+  case 'up':
     dockerRunning();
-    const args = ['compose', '--env-file', envFile, '-f', composeFile, '--profile', 'observability', '--profile', 'sim', 'down'];
-    process.exit(spawnSync('docker', args, { stdio: 'inherit' }).status ?? 1);
+    await up();
     break;
-  }
+  case 'fresh':
+    dockerRunning();
+    console.log('Deleting all stored telemetry and Grafana state, then starting a clean lab...');
+    // --remove-orphans also clears containers of services that no longer exist.
+    if (compose(['down', '-v', '--remove-orphans']) !== 0) fail('Could not stop the lab services.');
+    await up();
+    break;
+  case 'down':
+    dockerRunning();
+    process.exit(compose(['down']));
+    break;
   default:
-    console.error('usage: lab.mjs <up|down>');
+    console.error('usage: lab.mjs <up|fresh|down>');
     process.exit(2);
 }

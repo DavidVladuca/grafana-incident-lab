@@ -132,6 +132,23 @@ try {
   record('Grafana checks', false, e.message);
 }
 
+// 6. Player view: anonymous players see the player dashboards and nothing from the Internal folder
+try {
+  const anon = async (path) => {
+    const r = await fetch(`${grafana}${path}`, { signal: AbortSignal.timeout(10000) });
+    return { status: r.status, json: await r.json().catch(() => ({})) };
+  };
+  const dashboards = (await anon('/api/search?type=dash-db')).json;
+  const uids = Array.isArray(dashboards) ? dashboards.map((d) => d.uid).sort() : [];
+  const want = ['wg-kubernetes', 'wg-overview', 'wg-postgres', 'wg-shop-api'];
+  record('anonymous players see exactly the four player dashboards', JSON.stringify(uids) === JSON.stringify(want), uids.join(', '));
+  const sim = await anon('/api/dashboards/uid/simulator');
+  const health = await anon('/api/dashboards/uid/stack-health');
+  record('anonymous players cannot open the Internal dashboards', sim.status !== 200 && health.status !== 200, `simulator HTTP ${sim.status}, stack-health HTTP ${health.status}`);
+} catch (e) {
+  record('Grafana player view', false, e.message);
+}
+
 const w = Math.max(...results.map((r) => r.name.length));
 console.log(`\nSmoke test (run ${runId}, trace ${traceId})\n`);
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(w)}  ${r.detail}`);

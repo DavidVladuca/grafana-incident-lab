@@ -21,7 +21,10 @@ switch (cmd) {
     const s = docker(['up', '-d']);
     if (s !== 0) process.exit(s);
     const w = spawnSync(process.execPath, [fileURLToPath(new URL('./wait-ready.mjs', import.meta.url))], { stdio: 'inherit' });
-    process.exit(w.status ?? 1);
+    if (w.status !== 0) process.exit(w.status ?? 1);
+    // Restrict the Internal folder to Admin (cannot be provisioned from files).
+    const init = spawnSync(process.execPath, [fileURLToPath(new URL('./grafana-init.mjs', import.meta.url))], { stdio: 'inherit' });
+    process.exit(init.status ?? 1);
     break;
   }
   case 'down':

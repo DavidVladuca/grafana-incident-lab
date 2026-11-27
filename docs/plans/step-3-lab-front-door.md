@@ -22,11 +22,11 @@ A first screen with the title, a short story, the three player steps, a connecti
 
 The button opens a player dashboard in a new tab, showing the current run.
 
-- [ ] Restore the player dashboards and their builder (`server/scripts/build-player-dashboards.mjs`, `dashboards/wintergear/`, provisioning, home dashboard setting, `dashboards:build`). *Backend area.*
-- [ ] Start with **Overview** and check every panel has data. Then check shop-api, PostgreSQL and Kubernetes against the current metric catalogue.
-- [ ] Restore `server/scripts/grafana-init.mjs` so anonymous players cannot see the **Internal** folder. Today they can, including the Simulator dashboard. *Backend area.*
-- [ ] Wire the button: read `runId` from the generator's `/health` and open Grafana with `?var-run=<runId>`.
-- [ ] Restore the dashboard lint test and add `test/lab` to `vitest.config.ts`.
+- [x] Restore the player dashboards and their builder (`server/scripts/build-player-dashboards.mjs`, `dashboards/wintergear/`, provisioning, home dashboard setting, `dashboards:build`). *Backend area.*
+- [x] Start with **Overview** and check every panel has data. Then check shop-api, PostgreSQL and Kubernetes against the current metric catalogue.
+- [x] Restore `server/scripts/grafana-init.mjs` so anonymous players cannot see the **Internal** folder. Today they can, including the Simulator dashboard. *Backend area.*
+- [x] Wire the button: read `runId` from the generator's `/health` and open Grafana with `?var-run=<runId>`.
+- [x] Restore the dashboard lint test and add `test/lab` to `vitest.config.ts`.
 
 **Done when:** the button opens a dashboard with live data for the current run, logs and traces open from Explore, and a signed-out player cannot open Internal dashboards.
 

@@ -4,27 +4,32 @@ An incident-response training game. The player is an on-call engineer for a fake
 
 ## Commands
 - `npm run dev` — Vite dev server on port 5173
-- `npm run build` — `tsc -b && vite build`
+- `npm run build` — typechecks the lab, `server/sim` and the lab tests, then `vite build`
 - `npx tsc --noEmit` — typecheck (also runs automatically after edits via a hook in `.claude/settings.json`)
-- `npm test` — Vitest (mostly `server/sim`); `npm run lab:up` / `lab:down` — the services the lab needs (stack and generator); `npm run obs:*` — observability stack; `npm run sim:*` — telemetry generator (`sim:smoke` is the end-to-end check); see `server/README.md`
+- `npm test` — Vitest (`server/sim`, `test/lab`); `npm run lab:up` / `lab:down` — the services the lab needs (stack and generator); `npm run lab:fresh` — **deletes** stored telemetry, then `lab:up`; `npm run obs:*` — observability stack; `npm run sim:*` — telemetry generator (`sim:smoke` is the end-to-end check); see `server/README.md`
 
 Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), Vite, lucide-react icons. Tests: Vitest 3 (Vite 5 stays; Vitest 5 would need Vite 6.4+). `server/sim` is TypeScript run directly by Node 24 (erasable syntax only), typechecked by `npm run build`.
 
 ## Layout
 - `src/App.tsx` — top-level state: active incident, chosen remediation per incident
 - `src/components/` — `StartScreen`, `Header`, `BrowserPanel` (mock browser), `IncidentPanel`, `RemediationBar`, `LabLogo`
-- `src/game/services.ts` — start page health checks, through the Vite proxy in `vite.config.ts`
+- `src/game/services.ts` — start page health checks (through the Vite proxy in `vite.config.ts`) and the Open Grafana address
+- `server/scripts/build-player-dashboards.mjs` — generates the player dashboards (`npm run dashboards:build`), linted by `test/lab/dashboards.test.ts`
 - `src/data/incidents.ts` — mock incidents/reviews/options; to be replaced by real simulation state
 - `src/data/start.ts` — start page text
 - `src/styles.css` — single global stylesheet for the lab
+- `src/shop/` — the shop, a separate entry point (`shop.html`) shown inside `BrowserPanel` via an iframe
+- `src/sim/` — `contract.ts` (system state and scenario types, shared with the generator) and `state.ts` (the shop's in-browser state)
+- `server/` — observability stack, telemetry generator (`server/sim`), scripts; see `server/README.md`
 
-## Planned architecture (decided, not yet built)
-The fake shop is built **in this repo as a separate entry point**, shown inside `BrowserPanel` via an iframe:
-- lab UI — **stays where it is** (`src/App.tsx`, `src/components/`, `src/styles.css`). Do not move it into `src/lab/` while others are working on it; revisit once branches are merged.
-- `src/shop/` — shop app with its own entry (`shop.html`), hash router and CSS, so styles never collide with the lab. Built: home, catalog, product, cart, checkout, payments, orders, wishlist. Catalog data in `src/data/shop.ts`, images in `public/shop/`; cart/wishlist in `src/shop/store.ts` (localStorage, shared across tabs). Shop posts its route/title to `BrowserPanel` via postMessage (`wintergear:location`)
-- `src/sim/state.ts` — shared incident state (error rate, latency per service) in localStorage + BroadcastChannel. `startIncident(id)` runs on incident change; `applyRemediation(optionId)` exists but isn't wired to the Apply button yet
+## Architecture
+Built so far (see `docs/plans/`):
+- **Lab UI** (`src/App.tsx`, `src/components/`, `src/styles.css`) — start page, incident view, investigation and remediation bars. It **stays where it is**; do not move it into `src/lab/` while others are working on it. The incident view is still mock: it always shows the first incident, any report is accepted and **Apply action** does nothing.
+- **Shop** (`src/shop/`) — own hash router and CSS, so styles never collide with the lab. Home, catalog, product, cart, checkout, payments, orders, wishlist. Catalog data in `src/data/shop.ts`, images in `public/shop/`; cart and wishlist in `src/shop/store.ts` (localStorage, shared across tabs). It posts its route and title to `BrowserPanel` via postMessage (`wintergear:location`). Its failures come from `src/sim/state.ts` (localStorage and BroadcastChannel) through the fake API in `src/shop/api.ts`, not from the generator.
+- **Telemetry** — `telemetry-sim` (:4400) sends metrics, logs and traces through the OTel Collector to Prometheus, Loki and Tempo. Grafana (:3000) shows four player dashboards; the *Internal* folder is Admin-only.
+- **Lab to services** — the lab calls only the two health endpoints (start page, and the run ID for **Open Grafana**). It must never call the generator's other endpoints: they contain the answers.
 
-The shop calls a small fake API (`/api/products`, `/api/checkout`) that reads sim state and injects errors or delay. Lab and shop communicate via `postMessage` / `BroadcastChannel`. Applying a remediation updates the sim and the shop recovers. Later the fake API can be swapped for a real backend that emits metrics to Grafana without changing shop UI.
+Not built yet: game logic (diagnosis checks, applying actions, the incident timeline), and a shop and reviews that follow the generator's run.
 
 For a more detailed overview of the project architecture, incident progression,
 decision paths, intermediary nodes, and persistent consequences, consult

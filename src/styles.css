@@ -691,7 +691,13 @@ button:focus-visible,
   font-weight: 600;
   color: var(--text);
   flex-shrink: 0;
+  text-decoration: none;
   transition: background 0.12s, border-color 0.12s;
+}
+
+.grafana-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .grafana-btn__logo {
