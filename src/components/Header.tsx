@@ -3,12 +3,13 @@ import { BookOpen, CircleHelp } from 'lucide-react';
 interface HeaderProps {
   /** Number of incidents in the lab. */
   total: number;
-  /** Zero-based index of the current incident. */
-  activeIndex: number;
+  /** Zero-based index of the current incident, or null before the lab is started. */
+  activeIndex: number | null;
 }
 
 export function Header({ total, activeIndex }: HeaderProps) {
-  const percent = Math.round(((activeIndex + 1) / total) * 100);
+  const current = activeIndex === null ? 0 : activeIndex + 1;
+  const percent = Math.round((current / total) * 100);
 
   return (
     <header className="header">
@@ -27,8 +28,8 @@ export function Header({ total, activeIndex }: HeaderProps) {
           aria-labelledby="lab-progress-label"
           aria-valuemin={0}
           aria-valuemax={total}
-          aria-valuenow={activeIndex + 1}
-          aria-valuetext={`Incident ${activeIndex + 1} of ${total}`}
+          aria-valuenow={current}
+          aria-valuetext={current ? `Incident ${current} of ${total}` : 'Not started'}
         >
           <span className="progress__fill" style={{ width: `${percent}%` }} />
         </div>

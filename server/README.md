@@ -9,6 +9,8 @@ Local Grafana, Prometheus, Loki, Tempo and an OpenTelemetry Collector in Docker 
 
 ## Run
 
+`npm run lab:up` starts what the lab needs (this stack and the telemetry generator below) and waits until both answer; `npm run lab:down` stops them. To run the stack alone:
+
 ```powershell
 npm run obs:up       # start everything and wait until all services are ready
 npm run obs:smoke    # end-to-end check: metric + log + trace through the collector

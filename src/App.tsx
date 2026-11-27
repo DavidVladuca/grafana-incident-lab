@@ -6,11 +6,13 @@ import { BrowserPanel } from './components/BrowserPanel';
 import { IncidentPanel } from './components/IncidentPanel';
 import { InvestigationBar } from './components/InvestigationBar';
 import { RemediationBar } from './components/RemediationBar';
+import { StartScreen } from './components/StartScreen';
 
 /** Each incident starts in investigation; submitting a report moves it to repairing. */
 type Stage = 'investigation' | 'repairing';
 
 export default function App() {
+  const [started, setStarted] = useState(false);
   const [activeIndex] = useState(0);
   const [stage, setStage] = useState<Stage>('investigation');
   const [reportedProblemId, setReportedProblemId] = useState<string | null>(null);
@@ -21,12 +23,23 @@ export default function App() {
   const incident = incidents[activeIndex];
 
   // Break the fake shop in the way the active incident describes.
-  useEffect(() => startIncident(incident.id), [incident.id]);
+  useEffect(() => {
+    if (started) startIncident(incident.id);
+  }, [started, incident.id]);
 
   const submitReport = (problemId: string) => {
     setReportedProblemId(problemId);
     setStage('repairing');
   };
+
+  if (!started) {
+    return (
+      <div className="app app--screen">
+        <Header total={incidents.length} activeIndex={null} />
+        <StartScreen onStart={() => setStarted(true)} />
+      </div>
+    );
+  }
 
   return (
     <div className="app">

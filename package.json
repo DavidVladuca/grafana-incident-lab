@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && tsc -p server/sim/tsconfig.json && vite build",
     "preview": "vite preview",
+    "lab:up": "node server/scripts/lab.mjs up",
+    "lab:down": "node server/scripts/lab.mjs down",
     "obs:up": "node server/scripts/obs.mjs up",
     "obs:down": "node server/scripts/obs.mjs down",
     "obs:reset": "node server/scripts/obs.mjs reset",
