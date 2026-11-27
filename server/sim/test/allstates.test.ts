@@ -8,7 +8,7 @@ import { Runner } from '../runner.ts';
 import { VirtualClock } from '../util/clock.ts';
 import { makeHarness, metric, T0 } from './helpers.ts';
 
-const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_v2.json', import.meta.url), 'utf8'));
+const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url), 'utf8'));
 const states: Record<string, SystemState> = design.designMeta.states;
 const ids = Object.keys(states);
 

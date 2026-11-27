@@ -1,5 +1,5 @@
 // CLI behind the sim:* npm scripts: node server/scripts/sim.mjs <up|down|run|state|scenario|status> [args]
-// This is the only place besides the tests that reads grafana_incident_tree_v2.json: the generator itself
+// This is the only place besides the tests that reads grafana_incident_tree_FINAL_ARCHITECTURE.json: the generator itself
 // never looks at design node IDs. `state <nodeId>` is a dev helper that loads a node's state and PUTs it.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
@@ -38,7 +38,7 @@ async function call(method, path, body) {
 
 function loadDesignState(arg) {
   if (existsSync(resolve(arg))) return JSON.parse(readFileSync(resolve(arg), 'utf8'));
-  const design = JSON.parse(readFileSync(join(root, 'grafana_incident_tree_v2.json'), 'utf8'));
+  const design = JSON.parse(readFileSync(join(root, 'grafana_incident_tree_FINAL_ARCHITECTURE.json'), 'utf8'));
   const s = design.designMeta.states[arg];
   if (!s) {
     console.error(`No design node "${arg}" and no file of that name. Try n-root, n-A, n-AA, ...`);

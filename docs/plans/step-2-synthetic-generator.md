@@ -10,7 +10,7 @@ Step 2 does **not** include `applyAction` or the action list (step 3), the lab U
 
 - [x] `npm run sim:up` starts the generator next to the step 1 stack; Grafana shows WinterGear traffic within 30 seconds.
 - [x] On start, a new run backfills ~20 minutes of healthy history, so Grafana never opens on an empty graph.
-- [x] `PUT /state` with any of the 85 states in `grafana_incident_tree_v2.json` is accepted, and the telemetry changes accordingly (with realistic transitions, not instantly).
+- [x] `PUT /state` with any of the 85 states in `grafana_incident_tree_FINAL_ARCHITECTURE.json` is accepted, and the telemetry changes accordingly (with realistic transitions, not instantly).
 - [x] `npm run sim:state n-CB` (dev helper) loads a design node's state and applies it.
 - [x] Every metric in the catalogue below exists in Prometheus with the right labels; request logs in Loki carry trace IDs; checkout traces in Tempo have the expected span trees; histogram exemplars link to real traces.
 - [x] Each of the 17 distinct evidence descriptions in the design has a passing automated test (see *Evidence tests*).

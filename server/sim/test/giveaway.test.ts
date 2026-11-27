@@ -8,7 +8,7 @@ import { INITIAL_STATE, presetScenario, type SystemState } from '../../../src/si
 import { DEFAULT_CONTEXT, encodeLogs, encodeMetrics, encodeSpans } from '../emit/otlp.ts';
 import { makeHarness, type Harness } from './helpers.ts';
 
-const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_v2.json', import.meta.url), 'utf8'));
+const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url), 'utf8'));
 const states: Record<string, SystemState> = design.designMeta.states;
 
 const FORBIDDEN = new RegExp(

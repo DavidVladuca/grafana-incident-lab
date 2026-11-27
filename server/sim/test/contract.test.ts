@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { INITIAL_STATE, PRESET_NAMES, SCENARIO_PRESETS, STATE_FIELDS, presetScenario, validateScenario, validateState } from '../../../src/sim/contract.ts';
 
-const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_v2.json', import.meta.url), 'utf8'));
+const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url), 'utf8'));
 const states: Record<string, unknown> = design.designMeta.states;
 
 describe('SystemState contract', () => {

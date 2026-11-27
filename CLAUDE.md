@@ -38,7 +38,7 @@ Two-person team, no PRs. These rules are not optional:
 - Small commits, pushed at least daily.
 - Only commit or push when the user asks.
 - **Stay in your own area.** The backend/observability side owns `server/`; the game side owns the lab UI (`src/App.tsx`, `src/components/`, `src/data/`).
-- **Shared contracts** — `src/sim/contract.ts`, `docs/telemetry-conventions.md` and `grafana_incident_tree_v2.json` (the design source of truth): tell the other person before changing them.
+- **Shared contracts** — `src/sim/contract.ts`, `docs/telemetry-conventions.md` and `grafana_incident_tree_FINAL_ARCHITECTURE.json` (the design source of truth): tell the other person before changing them.
 - **Never commit secrets.** `.env` files stay local; commit `.env.example` instead. In `.claude/`, only `launch.json` and `settings.json` are shared; personal settings go in `.claude/settings.local.json` (ignored).
 
 ## Plans

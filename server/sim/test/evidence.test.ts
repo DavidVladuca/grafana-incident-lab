@@ -9,7 +9,7 @@ import { presetScenario, type PresetName, type SystemState } from '../../../src/
 import { THRESHOLDS as T } from './thresholds.ts';
 import { counterDelta, firstOomSec, heapRises, histDelta, lastValues, logsOf, makeHarness, metric, quantile, segmentsOf, spansOf, type Harness } from './helpers.ts';
 
-const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_v2.json', import.meta.url), 'utf8'));
+const design = JSON.parse(readFileSync(new URL('../../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url), 'utf8'));
 const states: Record<string, SystemState> = design.designMeta.states;
 const nodes: Record<string, { stage: number; evidence: string }> = design.nodes;
 const PRESET_BY_STAGE: PresetName[] = ['incident-1', 'incident-2', 'incident-3'];
