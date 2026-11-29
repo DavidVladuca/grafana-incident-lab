@@ -1,6 +1,6 @@
 import { ArrowUpRight, Clock3, SquareArrowUpRight, Star, UserRound } from 'lucide-react';
-import type { Incident, Review } from '../data/incidents';
 import { useGrafanaUrl } from '../game/services';
+import type { Incident, Review } from '../game/session';
 import { LabLogo } from './LabLogo';
 
 function Stars({ rating }: { rating: number }) {
@@ -39,13 +39,13 @@ function ReviewItem({ review }: { review: Review }) {
   );
 }
 
-export function IncidentPanel({ incident }: { incident: Incident }) {
+export function IncidentPanel({ number, incident }: { number: number; incident: Incident }) {
   const grafanaUrl = useGrafanaUrl();
 
   return (
     <aside className="incident">
       <h1 className="incident__title">
-        Incident {incident.number} — {incident.title}
+        Incident {String(number).padStart(2, '0')} — {incident.title}
       </h1>
       <p className="incident__summary">{incident.summary}</p>
 
@@ -81,7 +81,7 @@ export function IncidentPanel({ incident }: { incident: Incident }) {
         <h2 className="reviews__title">User reviews</h2>
         <ul className="reviews__list">
           {incident.reviews.map((review) => (
-            <ReviewItem key={review.id} review={review} />
+            <ReviewItem key={`${review.initials} ${review.text}`} review={review} />
           ))}
         </ul>
       </section>

@@ -1756,3 +1756,222 @@ button:focus-visible,
   display: flex;
   margin-inline: auto;
 }
+
+/* ================= Game state: start page notes and in-game alert ================= */
+.start__note {
+  margin: -14px 0 16px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.start__status {
+  min-height: 18px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+
+.start__error {
+  color: #f08c86;
+}
+
+.start__back {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-decoration: underline;
+}
+
+.workspace__alert {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 5;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid #5a2b2b;
+  border-radius: var(--radius);
+  background: #261717;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* ================= Verifying: what to watch while an action takes effect ================= */
+.checks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.check {
+  display: flex;
+  flex-direction: column;
+  min-height: 54px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-option);
+  border-radius: var(--radius);
+  background: var(--bg-option);
+}
+
+.check__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+.check__text {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--text-secondary);
+}
+
+.apply-btn--wide {
+  width: 172px;
+}
+
+.upnext {
+  width: 172px;
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.check--proof {
+  flex-direction: row;
+  gap: 8px;
+}
+
+.check--proof svg {
+  flex-shrink: 0;
+  margin-top: 4px;
+  color: #3fb950;
+}
+
+.status__early {
+  color: #f0b429;
+}
+
+.status__unsettled {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.status__error {
+  color: #f08c86;
+}
+
+/* ================= Narrow windows: every control stays on screen ================= */
+@media (max-width: 1279px) {
+  .app {
+    min-width: 640px;
+  }
+
+  .app--screen {
+    min-width: 0;
+  }
+
+  .progress {
+    gap: 12px;
+  }
+
+  .progress__track {
+    width: 140px;
+  }
+
+  .status {
+    width: 172px;
+    padding-right: 10px;
+  }
+
+  .remediation__sep--left {
+    margin-right: 14px;
+  }
+
+  .remediation__sep--right {
+    margin: 6px 12px;
+  }
+
+  .options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The bottom bar stacks: what to do, the choices, then the button */
+@media (max-width: 980px) {
+  :root {
+    --panel-w: 270px;
+  }
+
+  .progress,
+  .header__title {
+    display: none;
+  }
+
+  /* The panel scrolls as a whole when it is too short for its parts */
+  .incident {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+
+  .istep__desc {
+    display: none;
+  }
+
+  .reviews {
+    flex: 1 0 auto;
+  }
+
+  .reviews__list {
+    overflow-y: visible;
+  }
+
+  .remediation {
+    flex-wrap: wrap;
+  }
+
+  .status {
+    width: 100%;
+    margin-bottom: 10px;
+  }
+
+  .remediation__sep {
+    display: none;
+  }
+
+  .remediation__choose {
+    flex-basis: 100%;
+  }
+
+  .remediation__apply,
+  .remediation__apply--center {
+    display: flex;
+    flex-basis: 100%;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    padding-top: 10px;
+  }
+
+  .upnext {
+    order: -1;
+    width: auto;
+    margin: 0;
+  }
+}
+
+/* Smaller than the layout can shrink: let the page scroll instead of cutting it off */
+@media (max-width: 639px) {
+  body {
+    overflow: auto;
+  }
+}

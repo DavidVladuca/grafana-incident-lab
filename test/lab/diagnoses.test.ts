@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
+import { stories } from '../../server/game/content.ts';
 import { diagnosisCategories } from '../../src/data/diagnoses.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -48,5 +49,7 @@ describe('the lab does not ship the answers', () => {
     expect(code).toContain('application.memory_leak'); // the list itself is in the bundle
     for (const key of ['primaryIds', 'presentSecondaryIds', 'wrongExampleIds', 'diagnosisDefinitions']) expect(code).not.toContain(key);
     expect(code).not.toContain('Correct: you found the root cause'); // feedback texts stay with the game server
+    // ...and so does the story.
+    for (const story of Object.values(stories)) for (const text of [story.summary, story.recovery.summary]) expect(code).not.toContain(text);
   });
 });

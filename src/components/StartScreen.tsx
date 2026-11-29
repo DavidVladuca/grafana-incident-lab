@@ -8,11 +8,22 @@ const STATUS_LABEL: Record<ServiceStatus, string> = {
   down: 'Not running',
 };
 
-export function StartScreen({ onStart }: { onStart: () => void }) {
+interface StartScreenProps {
+  onStart: () => void;
+  starting: boolean;
+  error: string | null;
+  /** Why the player is back here, when there is an earlier game. */
+  note: string | null;
+  /** Return to the game in progress, if the player came here from one. */
+  onBack?: () => void;
+}
+
+export function StartScreen({ onStart, starting, error, note, onBack }: StartScreenProps) {
   const services = useServices();
   const list = [
     { name: 'Grafana', status: services.grafana },
-    { name: 'Shop telemetry', status: services.telemetry },
+    // Starting a game restarts the run: the generator reports itself unhealthy until the history is written.
+    { name: 'Shop telemetry', status: starting && services.telemetry === 'down' ? 'connecting' : services.telemetry },
   ];
   const ready = list.every((s) => s.status === 'ready');
   const down = list.some((s) => s.status === 'down');
@@ -33,6 +44,8 @@ export function StartScreen({ onStart }: { onStart: () => void }) {
             </li>
           ))}
         </ol>
+
+        {note && <p className="start__note">{note}</p>}
 
         <ul className="start__services" aria-label="Lab services" aria-live="polite">
           {list.map((s) => (
@@ -57,10 +70,20 @@ export function StartScreen({ onStart }: { onStart: () => void }) {
           </div>
         )}
 
-        <button className="start__btn" onClick={onStart} disabled={!ready}>
+        <button className="start__btn" onClick={onStart} disabled={!ready || starting}>
           <Play size={17} strokeWidth={1.8} />
-          <span>Start</span>
+          <span>{starting ? 'Preparing the shop…' : 'Start'}</span>
         </button>
+
+        <p className="start__status" role="status">
+          {error ? <span className="start__error">{error}</span> : starting ? 'This takes about ten seconds.' : ''}
+        </p>
+
+        {onBack && !starting && (
+          <button className="start__back" onClick={onBack}>
+            Back to your game
+          </button>
+        )}
       </div>
     </main>
   );

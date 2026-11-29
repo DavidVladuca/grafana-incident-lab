@@ -1,21 +1,35 @@
 import { Play } from 'lucide-react';
-import type { RemediationOption } from '../data/incidents';
+import type { GameOption } from '../game/session';
 
 interface RemediationBarProps {
-  options: RemediationOption[];
+  options: GameOption[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onApply: (id: string) => void;
+  /** An action is being applied, or why the last one could not be. */
+  applying: boolean;
+  error: string | null;
+  /** The last applied action is one that does nothing yet. */
+  unavailable: boolean;
 }
 
-export function RemediationBar({ options, selectedId, onSelect }: RemediationBarProps) {
-  const ready = selectedId !== null;
+export function RemediationBar({ options, selectedId, onSelect, onApply, applying, error, unavailable }: RemediationBarProps) {
+  const ready = selectedId !== null && !applying;
 
   return (
     <section className="remediation remediation--repairing" aria-label="Repairing">
       <div className="status">
         <span className="status__dot" />
         <span className="status__title">Repairing</span>
-        <p className="status__text">Choose and apply a remediation action for the reported problem.</p>
+        <p className="status__text" role="status">
+          {error ? (
+            <span className="status__error">{error}</span>
+          ) : unavailable ? (
+            <strong className="status__early">This action isn’t available yet. Try another.</strong>
+          ) : (
+            'Choose and apply a remediation action for the reported problem.'
+          )}
+        </p>
       </div>
 
       <span className="remediation__sep remediation__sep--left" />
@@ -31,7 +45,7 @@ export function RemediationBar({ options, selectedId, onSelect }: RemediationBar
                 role="radio"
                 aria-checked={selected}
                 className={`option${selected ? ' option--selected' : ''}`}
-                onClick={() => onSelect(option.id)}
+                onClick={() => !applying && onSelect(option.id)}
               >
                 <span className="option__radio" />
                 <span className="option__title">{option.title}</span>
@@ -45,9 +59,9 @@ export function RemediationBar({ options, selectedId, onSelect }: RemediationBar
       <span className="remediation__sep remediation__sep--right" />
 
       <div className="remediation__apply">
-        <button className={`apply-btn${ready ? ' apply-btn--ready' : ''}`} aria-disabled={!ready}>
+        <button className={`apply-btn${ready ? ' apply-btn--ready' : ''}`} aria-disabled={!ready} onClick={() => ready && onApply(selectedId)}>
           <Play size={17} strokeWidth={1.6} />
-          <span className="apply-btn__label">Apply action</span>
+          <span className="apply-btn__label">{applying ? 'Applying…' : 'Apply action'}</span>
         </button>
       </div>
     </section>

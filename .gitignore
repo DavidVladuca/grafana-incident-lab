@@ -30,3 +30,6 @@ Thumbs.db
 
 # Telemetry data, only needed if someone switches Docker volumes to local folders
 server/data/
+
+# The game in progress (server/game)
+server/game/.state.json*

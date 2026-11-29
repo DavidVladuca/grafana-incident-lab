@@ -9,6 +9,8 @@ export interface ServiceHealth {
   errorRate: number;
   /** Extra latency added to every request, in ms. */
   latencyMs: number;
+  /** Some requests hang for longer: how likely (0–1), and for how many ms. */
+  stall?: { rate: number; ms: number };
 }
 
 export interface SimState {
@@ -27,18 +29,23 @@ const healthy = (): Record<ServiceId, ServiceHealth> => ({
   database: { errorRate: 0, latencyMs: 0 },
 });
 
-// What each incident breaks. Mirrors src/data/incidents.ts ids.
+// What each incident breaks. Keyed by the game's incident ids (server/game/path.ts).
 const incidentProfiles: Record<string, Partial<Record<ServiceId, ServiceHealth>>> = {
-  'incident-01': { checkout: { errorRate: 0.75, latencyMs: 1200 } },
-  'incident-02': { catalog: { errorRate: 0.05, latencyMs: 4000 } },
-  'incident-03': { database: { errorRate: 0.35, latencyMs: 600 } },
+  // Checkout mostly works; now and then it hangs, and sometimes the connection drops.
+  'incident-01': { checkout: { errorRate: 0.08, latencyMs: 0, stall: { rate: 0.3, ms: 4000 } } },
+  // The sale: checkout is slow and some orders fail; browsing is mostly fine, with the odd page that hangs.
+  'incident-02': {
+    checkout: { errorRate: 0.07, latencyMs: 2200 },
+    catalog: { errorRate: 0, latencyMs: 0, stall: { rate: 0.1, ms: 2000 } },
+  },
+  // The whole shop suffers: every request needs the database, and there is no connection for most of them.
+  'incident-03': { database: { errorRate: 0.6, latencyMs: 2000 }, payments: { errorRate: 0.05, latencyMs: 4500 } },
 };
 
-// The remediation option id that resolves each incident.
-const correctFix: Record<string, string> = {
-  'incident-01': 'rollback',
-  'incident-02': 'scale',
-  'incident-03': 'restart-db',
+// What is still wrong after an incident's repair: only what the shop cannot fix itself.
+const leftOver: Partial<Record<string, Partial<Record<ServiceId, ServiceHealth>>>> = {
+  // The payment provider is still slow, and sometimes fails.
+  'incident-03': { payments: { errorRate: 0.05, latencyMs: 4500 } },
 };
 
 const initialState = (): SimState => ({ incidentId: null, resolved: false, services: healthy() });
@@ -75,12 +82,9 @@ export function startIncident(incidentId: string) {
   });
 }
 
-/** Apply a remediation. Returns true if it fixed the active incident. */
-export function applyRemediation(optionId: string): boolean {
-  const { incidentId } = getState();
-  if (!incidentId || correctFix[incidentId] !== optionId) return false;
-  setState({ incidentId, resolved: true, services: healthy() });
-  return true;
+/** Mend the shop, once the incident's repair has taken effect. */
+export function resolveIncident(incidentId: string) {
+  setState({ incidentId, resolved: true, services: { ...healthy(), ...leftOver[incidentId] } });
 }
 
 export function subscribe(listener: (state: SimState) => void): () => void {

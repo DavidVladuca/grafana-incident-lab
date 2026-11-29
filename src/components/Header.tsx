@@ -1,15 +1,16 @@
-import { BookOpen, CircleHelp } from 'lucide-react';
+import { BookOpen, CircleHelp, RotateCcw } from 'lucide-react';
 
 interface HeaderProps {
-  /** Number of incidents in the lab. */
+  /** Number of the current incident, or 0 outside a game. */
+  current: number;
+  /** Number of incidents in the game. */
   total: number;
-  /** Zero-based index of the current incident, or null before the lab is started. */
-  activeIndex: number | null;
+  /** Leave for the start page to begin again; absent outside a game. */
+  onNewGame?: () => void;
 }
 
-export function Header({ total, activeIndex }: HeaderProps) {
-  const current = activeIndex === null ? 0 : activeIndex + 1;
-  const percent = Math.round((current / total) * 100);
+export function Header({ current, total, onNewGame }: HeaderProps) {
+  const percent = total ? Math.round((current / total) * 100) : 0;
 
   return (
     <header className="header">
@@ -36,6 +37,12 @@ export function Header({ total, activeIndex }: HeaderProps) {
       </div>
 
       <div className="header__actions">
+        {onNewGame && (
+          <button className="header__link" onClick={onNewGame}>
+            <RotateCcw size={20} strokeWidth={1.6} />
+            New game
+          </button>
+        )}
         <button className="header__link">
           <BookOpen size={20} strokeWidth={1.6} />
           Guide

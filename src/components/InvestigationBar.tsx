@@ -1,5 +1,5 @@
 import { TriangleAlert } from 'lucide-react';
-import type { InvestigationStep } from '../data/incidents';
+import type { InvestigationStep } from '../data/investigation';
 
 interface InvestigationBarProps {
   steps: InvestigationStep[];

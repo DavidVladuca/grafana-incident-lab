@@ -1,57 +1,78 @@
 import { useCallback, useEffect, useState } from 'react';
-import { startIncident } from './sim/state';
-import { incidents, investigationSteps } from './data/incidents';
+import { resolveIncident, startIncident } from './sim/state';
+import { investigationSteps } from './data/investigation';
 import { Header } from './components/Header';
 import { BrowserPanel } from './components/BrowserPanel';
 import { IncidentPanel } from './components/IncidentPanel';
 import { InvestigationBar } from './components/InvestigationBar';
+import { RecoveryBar } from './components/RecoveryBar';
 import { RemediationBar } from './components/RemediationBar';
 import { ReportIssue } from './components/ReportIssue';
 import { StartScreen } from './components/StartScreen';
 import { type DiagnosisFeedback, submitDiagnosis } from './game/diagnose';
-
-/** Each incident starts in investigation; submitting a report moves it to repairing. */
-type Stage = 'investigation' | 'repairing';
+import { useGame } from './game/useGame';
 
 export default function App() {
-  const [started, setStarted] = useState(false);
-  const [activeIndex] = useState(0);
-  const [stage, setStage] = useState<Stage>('investigation');
+  const { game, starting, startError, start, changing, changeError, apply, resolve, proceed, refresh } = useGame();
+  /** The player asked for a new game while one is going on. */
+  const [leaving, setLeaving] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  // The report page: the picked diagnosis, the verdict on screen and every graded attempt, for the current incident.
+  // The report page: the picked diagnosis and the verdict on screen. What has been reported is kept by the game.
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<DiagnosisFeedback | null>(null);
-  const [attempts, setAttempts] = useState<Pick<DiagnosisFeedback, 'diagnosisId' | 'verdict'>[]>([]);
   const [sending, setSending] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
-  const [selections, setSelections] = useState<Record<string, string>>({});
+  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
+  // Answers to the last action and the last call, until the player moves on.
+  const [unavailable, setUnavailable] = useState(false);
+  const [unsettled, setUnsettled] = useState<string[]>([]);
 
-  const incident = incidents[activeIndex];
+  /** The game on screen. One that is over, or whose simulation is gone, sends the player to the start page. */
+  const playing = game && game.phase !== 'finished' && game.simulation !== 'lost' ? game : null;
+  const incidentKey = playing ? `${playing.runId} ${playing.incidentId}` : null;
+  const incidentId = playing?.incidentId;
 
-  // Break the fake shop in the way the active incident describes.
+  // Break the fake shop in the way the open incident describes, and mend it once the trouble is over.
+  const mended = playing?.mended ?? false;
   useEffect(() => {
-    if (started) startIncident(incident.id);
-  }, [started, incident.id]);
+    if (incidentId) (mended ? resolveIncident : startIncident)(incidentId);
+  }, [incidentKey, incidentId, mended]);
 
-  // A new incident starts with a closed, empty report.
+  // A new incident starts with a closed, empty report and no action picked.
   useEffect(() => {
     setReportOpen(false);
     setPickedId(null);
     setFeedback(null);
-    setAttempts([]);
     setReportError(null);
-  }, [incident.id]);
+    setSelectedOptionId(null);
+    setUnavailable(false);
+    setUnsettled([]);
+  }, [incidentKey]);
 
-  // Only a correct report moves the incident on to repairing.
+  const selectOption = (id: string) => {
+    setSelectedOptionId(id);
+    setUnavailable(false);
+  };
+  const applyOption = async (id: string) => {
+    setUnavailable(false);
+    const answer = await apply(id);
+    if (answer && !answer.applied) setUnavailable(true);
+  };
+  const markResolved = async () => {
+    setUnsettled([]);
+    const answer = await resolve();
+    if (answer) setUnsettled(answer.unsettled);
+  };
+
   const submitReport = async (diagnosisId: string) => {
+    if (!incidentId) return;
     setSending(true);
     setReportError(null);
     try {
-      const result = await submitDiagnosis(incident.id, diagnosisId);
-      const { verdict } = result;
+      const result = await submitDiagnosis(incidentId, diagnosisId);
+      // Only a correct report moves the incident on to repairing; ask at once rather than wait for the next poll.
+      await refresh();
       setFeedback(result);
-      setAttempts((list) => [...list.filter((a) => a.diagnosisId !== diagnosisId), { diagnosisId, verdict }]);
-      if (verdict === 'correct') setStage('repairing');
     } catch {
       setReportError('The report could not be checked.');
     } finally {
@@ -64,29 +85,60 @@ export default function App() {
   };
   const closeReport = useCallback(() => setReportOpen(false), []);
 
-  if (!started) {
+  const startNew = async () => {
+    if (await start()) setLeaving(false);
+  };
+
+  // Nothing to show until the game server has said whether a game is in progress.
+  if (game === undefined) {
     return (
       <div className="app app--screen">
-        <Header total={incidents.length} activeIndex={null} />
-        <StartScreen onStart={() => setStarted(true)} />
+        <Header current={0} total={0} />
+        <main className="start" aria-busy="true" />
+      </div>
+    );
+  }
+
+  if (!playing || leaving || starting) {
+    const note =
+      game?.phase === 'finished'
+        ? 'You finished your last game.'
+        : game?.simulation === 'lost' && !starting
+          ? 'The simulation was restarted, so your last game cannot go on.'
+          : null;
+    return (
+      <div className="app app--screen">
+        <Header current={0} total={playing?.incidentCount ?? 0} />
+        <StartScreen
+          onStart={startNew}
+          starting={starting}
+          error={startError}
+          note={note}
+          onBack={playing && leaving ? () => setLeaving(false) : undefined}
+        />
       </div>
     );
   }
 
   return (
     <div className="app">
-      <Header total={incidents.length} activeIndex={activeIndex} />
+      <Header current={playing.incidentNumber} total={playing.incidentCount} onNewGame={() => setLeaving(true)} />
 
       {/* The report page covers the workspace; the shop stays loaded underneath. */}
       <main className={`workspace${reportOpen ? ' workspace--report' : ''}`}>
         <BrowserPanel />
-        <IncidentPanel incident={incident} />
+        <IncidentPanel number={playing.incidentNumber} incident={playing.incident} />
+        {playing.simulation === 'unreachable' && (
+          <p className="workspace__alert" role="alert">
+            The simulation is not responding. Check that Docker is running, then run <code>npm run lab:up</code>.
+          </p>
+        )}
         {reportOpen && (
           <ReportIssue
             selectedId={pickedId}
             onSelect={setPickedId}
             feedback={feedback}
-            attempts={attempts}
+            attempts={playing.reports}
             sending={sending}
             error={reportError}
             onSubmit={submitReport}
@@ -96,18 +148,29 @@ export default function App() {
         )}
       </main>
 
-      {stage === 'investigation' ? (
-        <InvestigationBar
-          steps={investigationSteps}
-          activeStep={0}
-          onReport={() => setReportOpen(true)}
+      {playing.recovery ? (
+        <RecoveryBar
+          action={playing.options?.find((o) => o.id === playing.appliedOptionId)?.title ?? ''}
+          recovery={playing.recovery}
+          outcome={playing.outcome}
+          unsettled={unsettled}
+          onResolve={markResolved}
+          onContinue={proceed}
+          busy={changing}
+          error={changeError}
+        />
+      ) : playing.options ? (
+        <RemediationBar
+          options={playing.options}
+          selectedId={selectedOptionId}
+          onSelect={selectOption}
+          onApply={applyOption}
+          applying={changing}
+          error={changeError}
+          unavailable={unavailable}
         />
       ) : (
-        <RemediationBar
-          options={incident.options}
-          selectedId={selections[incident.id] ?? null}
-          onSelect={(id) => setSelections((s) => ({ ...s, [incident.id]: id }))}
-        />
+        <InvestigationBar steps={investigationSteps} activeStep={0} onReport={() => setReportOpen(true)} />
       )}
     </div>
   );

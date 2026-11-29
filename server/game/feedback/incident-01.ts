@@ -1,14 +1,6 @@
-// What the player reads after reporting a problem in Incident 1 (design node n-root). Which verdict a diagnosis gets
-// comes from the design JSON; only the words are here. Rules: a close or wrong text never names the answer, and every
-// claim about the telemetry must match what the generator emits for this incident. Panel names are those of
-// server/scripts/build-player-dashboards.mjs.
-import type { FeedbackItem, FeedbackSection } from '../../../src/game/diagnose.ts';
-
-export interface Authored {
-  headline: string;
-  summary: string;
-  sections: FeedbackSection[];
-}
+// What the player reads after reporting a problem in Incident 1 (design node n-root); see texts.ts for the rules.
+import type { FeedbackItem } from '../../../src/game/diagnose.ts';
+import { feedbackFor, type Authored } from './texts.ts';
 
 const correct: Authored = {
   headline: 'Correct: you found the root cause',
@@ -54,7 +46,7 @@ const close: Record<string, Authored> = {
   },
   'database.pool_wait': {
     headline: 'Close: you are on a symptom, not the root cause',
-    summary: 'Requests can end up waiting for a connection when the application slows down. The wait does not start in the database.',
+    summary: 'A struggling application can leave requests waiting for a connection for a moment. Here that is at most a brief side effect, and it does not start in the database.',
     sections: [
       {
         title: 'Pay a bit more attention to',
@@ -81,7 +73,7 @@ const lookElsewhere: FeedbackItem[] = [
 /** Why each wrong answer does not fit, and how to see that in Grafana. */
 const ruledOut: Record<string, FeedbackItem> = {
   'application.legacy_n_plus_one': { label: 'shop-api → Queries per request', text: 'Checkout sends only a handful of queries per request, not many small ones.' },
-  'application.payment_in_transaction': { label: 'PostgreSQL → Lock waits', text: 'Payment calls are quick and transactions are not queuing behind them.' },
+  'application.payment_in_transaction': { label: 'shop-api → Payment call latency p95', text: 'Payment calls return quickly, so they do not keep database work waiting for long.' },
   'application.sql_timeout': { label: 'PostgreSQL → Statement timeouts', text: 'Queries are not running long, so the timeout is not what hurts.' },
   'application.worker_exhaustion': { label: 'shop-api → Requests in flight', text: 'A shortage of request slots would not explain why the trouble builds up and comes back in cycles.' },
   'application.inefficient_cpu': { label: 'shop-api → CPU usage per pod', text: 'The pods have plenty of CPU to spare.' },
@@ -89,7 +81,7 @@ const ruledOut: Record<string, FeedbackItem> = {
   'database.missing_index': { label: 'PostgreSQL → Database CPU', text: 'The database is lightly loaded at this traffic level.' },
   'database.connection_ceiling': { label: 'PostgreSQL → Backends vs maximum connections', text: 'Connections stay well below the limit and none are rejected.' },
   'database.query_saturation': { label: 'PostgreSQL → Database CPU', text: 'The database has plenty of CPU left.' },
-  'database.long_held_locks': { label: 'PostgreSQL → Lock waits', text: 'Transactions are not waiting on each other.' },
+  'database.long_held_locks': { label: 'PostgreSQL → Lock waits', text: 'Only the odd session waits for a lock, and the waits do not pile up after the new version goes out.' },
   'database.insufficient_capacity': { label: 'PostgreSQL → Database CPU', text: 'The database is far from its capacity.' },
   'cache.ttl_stampede': { label: 'shop-api → Cache hit ratio', text: 'The panel is empty: no cache is in use.' },
   'cache.stale_availability': { label: 'shop-api → Cache hit ratio', text: 'The panel is empty: stock levels are not served from a cache.' },
@@ -112,18 +104,4 @@ const ruledOut: Record<string, FeedbackItem> = {
   'payment.reconciliation_backlog': { label: 'shop-api → Payments awaiting reconciliation', text: 'Unmatched payments are not piling up.' },
 };
 
-function wrong(diagnosisId: string): Authored | undefined {
-  const reason = ruledOut[diagnosisId];
-  return (
-    reason && {
-      headline: 'Not this one: look somewhere else',
-      summary: 'The telemetry does not support this as the cause of the incident.',
-      sections: [
-        { title: 'Why it does not fit', items: [reason] },
-        { title: 'Where to look instead', items: lookElsewhere },
-      ],
-    }
-  );
-}
-
-export const incident01 = { correct: () => correct, close: (id: string) => close[id], wrong };
+export const incident01 = feedbackFor({ correct, close, lookElsewhere, ruledOut });

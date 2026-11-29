@@ -11,6 +11,64 @@ const ids = diagnosisCategories.flatMap((c) => c.entries.map((e) => e.id));
 const results = ids.map((id) => grade('incident-01', id)!);
 const withVerdict = (verdict: string) => results.filter((r) => r.verdict === verdict).map((r) => r.diagnosisId).sort();
 
+describe('Incident 3 grading', () => {
+  const third = ids.map((id) => grade('incident-03', id)!);
+  const verdicts = (verdict: string) => third.filter((r) => r.verdict === verdict).map((r) => r.diagnosisId).sort();
+
+  it('accepts only the call inside the transaction, and calls its trigger, consequences and latent faults close', () => {
+    expect(verdicts('correct')).toEqual(['application.payment_in_transaction']);
+    expect(verdicts('close')).toEqual([
+      'database.long_held_locks',
+      'database.pool_wait',
+      'payment.missing_guard',
+      'payment.nonidempotent_retry',
+      'payment.provider_degradation',
+    ]);
+    expect(verdicts('wrong')).toHaveLength(ids.length - 6);
+  });
+
+  it('answers every problem in full', () => {
+    for (const r of third) {
+      expect(r.headline.length, r.diagnosisId).toBeGreaterThan(10);
+      expect(r.summary.length, r.diagnosisId).toBeGreaterThan(20);
+      expect(r.sections.length, r.diagnosisId).toBeGreaterThan(1);
+    }
+  });
+
+  it('does not give the answer away before it is found', () => {
+    for (const r of third.filter((r) => r.verdict !== 'correct')) {
+      expect(JSON.stringify([r.headline, r.summary, r.sections]), r.diagnosisId).not.toMatch(/transaction|BEGIN|COMMIT/i);
+    }
+  });
+});
+
+describe('Incident 2 grading', () => {
+  const second = ids.map((id) => grade('incident-02', id)!);
+  const verdicts = (verdict: string) => second.filter((r) => r.verdict === verdict).map((r) => r.diagnosisId).sort();
+
+  it('accepts only the missing index, and calls its symptoms and trigger close', () => {
+    expect(verdicts('correct')).toEqual(['database.missing_index']);
+    expect(verdicts('close')).toEqual(['database.pool_wait', 'database.query_saturation', 'traffic.spike']);
+    expect(verdicts('wrong')).toHaveLength(ids.length - 4);
+  });
+
+  it('answers every problem in full', () => {
+    for (const r of second) {
+      expect(r.headline.length, r.diagnosisId).toBeGreaterThan(10);
+      expect(r.summary, r.diagnosisId).not.toContain('not written yet');
+      expect(r.sections.length, r.diagnosisId).toBeGreaterThan(1);
+    }
+  });
+
+  it('does not give the answer away before it is found', () => {
+    for (const r of second.filter((r) => r.verdict !== 'correct')) {
+      // Where to look may be named by its panel; what is wrong there may not.
+      const said = JSON.stringify([r.headline, r.summary, r.sections]);
+      expect(said, r.diagnosisId).not.toMatch(/index|sequential|seq scan|composite|full reads?/i);
+    }
+  });
+});
+
 describe('Incident 1 grading', () => {
   it('accepts only the memory leak, and calls the two real symptoms close', () => {
     expect(withVerdict('correct')).toEqual(['application.memory_leak']);
@@ -33,7 +91,7 @@ describe('Incident 1 grading', () => {
   });
 
   it('rejects unknown incidents and problems', () => {
-    expect(grade('incident-02', 'application.memory_leak')).toBeNull();
+    expect(grade('incident-04', 'application.memory_leak')).toBeNull();
     expect(grade('incident-01', 'toString')).toBeNull();
     expect(grade('constructor', 'application.memory_leak')).toBeNull();
   });

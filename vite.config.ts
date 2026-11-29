@@ -5,19 +5,30 @@ import { gameServer } from './server/game/plugin.ts';
 
 export default defineConfig(({ mode }) => {
   // Ports of the local services, from server/.env when it sets them. Restart the dev server after changing them.
-  const env = loadEnv(mode, resolve(__dirname, 'server'), ['GRAFANA_PORT', 'SIM_PORT']);
+  const env = loadEnv(mode, resolve(__dirname, 'server'), ['GRAFANA_PORT', 'SIM_PORT', 'PROMETHEUS_PORT']);
   const grafanaPort = env.GRAFANA_PORT || '3000';
   const simPort = env.SIM_PORT || '4400';
+  const prometheusPort = env.PROMETHEUS_PORT || '9090';
 
   return {
-    // gameServer grades reported problems (src/game/diagnose.ts).
-    plugins: [react(), gameServer(resolve(__dirname, 'grafana_incident_tree_FINAL_ARCHITECTURE.json'))],
+    // gameServer runs the game: it grades reported problems (src/game/diagnose.ts) and drives the simulation.
+    plugins: [
+      react(),
+      gameServer({
+        designFile: resolve(__dirname, 'grafana_incident_tree_FINAL_ARCHITECTURE.json'),
+        saveFile: resolve(__dirname, 'server/game/.state.json'),
+        simulatorUrl: `http://127.0.0.1:${simPort}`,
+        metricsUrl: `http://127.0.0.1:${prometheusPort}`,
+      }),
+    ],
     define: {
       // The Open Grafana button (src/game/services.ts).
       __GRAFANA_URL__: JSON.stringify(`http://localhost:${grafanaPort}`),
     },
     server: {
       port: 5173,
+      // Never move to another port: a second copy of the dev server would keep its own game.
+      strictPort: true,
       // Health checks for the start page (src/game/services.ts): health endpoints only.
       proxy: {
         '/status/grafana': { target: `http://127.0.0.1:${grafanaPort}`, rewrite: () => '/api/health' },

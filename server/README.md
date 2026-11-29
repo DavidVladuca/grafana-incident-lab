@@ -64,6 +64,7 @@ npm run obs:up                 # the stack first
 npm run sim:up                 # generator in Docker (profile "sim"), control API on http://localhost:4400
 npm run sim:dev                # or: the generator on the host with node --watch (same port: use one of the two)
 npm run sim:run -- --seed 7    # start a new run (default: incident-1 state, 20 minutes of backfill)
+npm run sim:run -- --lead 3    # the same, with the starting state already 3 minutes old
 npm run sim:state n-AA         # dev helper: load a design node's state and apply it
 npm run sim:scenario incident-3
 npm run sim:status             # what the model thinks is happening (pods, heap, pools, queues; for us, not players)
@@ -78,7 +79,7 @@ npm run sim:down
 | Method | Path | Does |
 |---|---|---|
 | `GET` | `/health` | `200` while the tick loop runs |
-| `POST` | `/run` | `{ seed?, runId?, state?, scenario?, backfillMinutes? }` (0–25) starts a new run |
+| `POST` | `/run` | `{ seed?, runId?, state?, scenario?, backfillMinutes?, leadMinutes? }` starts a new run: `backfillMinutes` (0–25) of history, of which the last `leadMinutes` already run the starting state |
 | `POST` | `/stop` | stops emitting |
 | `GET` | `/state` | run ID, `SystemState`, `Scenario`, last planned transitions, runtime (pods, heap, pools, queues) |
 | `PUT` | `/state` | a full `SystemState`; `400` with reasons if invalid; returns the planned transitions (rolling deploy, index build, …) |
@@ -86,6 +87,8 @@ npm run sim:down
 | `POST` | `/scenario/preset/{name}` | `baseline`, `incident-1`, `incident-2`, `incident-3`, `verification`, `recurrence` |
 
 Nothing here is reachable from Grafana, and the `runtime` section of `GET /state` is never for players. Same seed and same state timeline give the same telemetry, apart from the wall-clock offset.
+
+The game server (`server/game`, part of the Vite dev server) is the one client of these endpoints during a game; it also queries Prometheus to judge whether an incident has recovered (`server/game/recovery.ts`). Starting a new run or restarting the generator by hand ends the game in progress.
 
 ### Tuning and tests
 

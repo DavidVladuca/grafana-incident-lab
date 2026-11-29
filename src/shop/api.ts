@@ -29,7 +29,8 @@ async function call<T>(services: ServiceId[], run: () => T): Promise<T> {
   const deps = [...new Set<ServiceId>([...services, 'database'])].map((id) => state.services[id]);
 
   const latency = 120 + Math.random() * 120 + Math.max(...deps.map((d) => d.latencyMs));
-  await sleep(latency);
+  const stalls = deps.map((d) => (d.stall && Math.random() < d.stall.rate ? d.stall.ms : 0));
+  await sleep(latency + Math.max(...stalls));
 
   const survive = deps.reduce((p, d) => p * (1 - d.errorRate), 1);
   if (Math.random() > survive) {
