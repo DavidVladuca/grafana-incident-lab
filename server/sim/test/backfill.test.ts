@@ -74,6 +74,29 @@ describe('backfill', () => {
     expect(none.runner.engine!.state).toEqual(INITIAL_STATE);
   });
 
+  it('a lead rolls the starting state out that long before now, so the memory climb is already visible', async () => {
+    const { r, sink } = await start({ backfillMinutes: 20, leadMinutes: 3 });
+    expect(r.ok).toBe(true);
+    const nowAligned = Math.floor(NOW / 5000) * 5000;
+    const deployAt = nowAligned - 3 * 60_000;
+    const rollout = logsOf(sink, 'k8s-events', 'Scaled up replica set');
+    expect(rollout.length).toBeGreaterThan(0);
+    expect(rollout.every((l) => l.timeMs >= deployAt)).toBe(true);
+    expect(Math.min(...rollout.map((l) => l.timeMs))).toBeLessThan(deployAt + 60_000);
+    // The history reaches "now", the new pods have already grown, and none has crashed yet.
+    const heap = metric(sink, { name: 'v8js.memory.heap.used' });
+    expect(Math.max(...heap.map((p) => p.timeMs))).toBeGreaterThanOrEqual(nowAligned - 5000);
+    const latest = heap.filter((p) => p.timeMs > nowAligned - 30_000 && p.resource.version === '2026.11.2');
+    expect(Math.max(...latest.map((p) => p.value!))).toBeGreaterThan(220 * 1024 * 1024);
+    expect(logsOf(sink, 'k8s-events', 'OOMKilled')).toHaveLength(0);
+  });
+
+  it('rejects a lead longer than the backfill', async () => {
+    expect((await start({ backfillMinutes: 5, leadMinutes: 6 })).r.ok).toBe(false);
+    expect((await start({ backfillMinutes: 0, leadMinutes: 1 })).r.ok).toBe(false);
+    expect((await start({ leadMinutes: -1 })).r.ok).toBe(false);
+  });
+
   it('the previous state differs from the starting state only in the release', () => {
     const prev = previousState(INITIAL_STATE);
     expect({ ...prev, release: INITIAL_STATE.release, memoryLeak: INITIAL_STATE.memoryLeak }).toEqual(INITIAL_STATE);

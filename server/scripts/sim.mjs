@@ -92,6 +92,7 @@ switch (cmd) {
     if (opt('state')) body.state = loadDesignState(opt('state'));
     if (opt('preset')) body.scenario = opt('preset');
     if (opt('backfill') !== undefined) body.backfillMinutes = Number(opt('backfill'));
+    if (opt('lead') !== undefined) body.leadMinutes = Number(opt('lead'));
     console.log(JSON.stringify(await call('POST', '/run', body), null, 2));
     break;
   }

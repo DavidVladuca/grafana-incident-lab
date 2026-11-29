@@ -204,7 +204,8 @@ describe('payment mechanisms (incident 3)', () => {
     const b = makeHarness({ state: { ...base, paymentIdempotency: true }, scenario: 'incident-3' });
     await b.run(6);
     const pending = (h: typeof a) => Math.max(...metric(h.sink, { name: 'shop.payment.reconciliation.pending' }).map((p) => p.value!));
-    expect(pending(a)).toBeGreaterThan(3 * pending(b) + 5);
+    // Peak backlogs vary with the seed: the ratio runs from about 2.8 to 4.8. Without the keys' effect it would be 1.
+    expect(pending(a)).toBeGreaterThan(2 * pending(b) + 5);
     expect(logsOf(b.sink, 'shop-api', 'idempotency key reused, skipping duplicate charge').length).toBeGreaterThan(0);
     expect(logsOf(a.sink, 'shop-api', 'idempotency key reused').length).toBe(0);
   });

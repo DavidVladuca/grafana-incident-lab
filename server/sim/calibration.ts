@@ -13,8 +13,11 @@ export const CAL = {
     baseRps: 400,
     /** Share of each route in the baseline mix. */
     routeShare: { products: 0.6, availability: 0.25, cart: 0.1, checkout: 0.05 },
-    /** Slow wobble around the mean (daily curve compressed), +-fraction. */
-    wobbleAmplitude: 0.05,
+    /**
+     * Slow wobble around the mean (daily curve compressed), +-fraction. Off: incident 2 sits close to the database's
+     * capacity, so even +-5% made it fade in and out with the time at which it started.
+     */
+    wobbleAmplitude: 0,
     wobblePeriodSec: 1200,
     /** AR(1) noise on the arrival rate. */
     noiseSigma: 0.025,
@@ -126,7 +129,7 @@ export const CAL = {
       rollback: 0.3,
     },
     /** I/O wait added to a sequential scan (buffer misses); not CPU, so it does not load the cores. */
-    seqScanIoMs: 24,
+    seqScanIoMs: 28,
     /** Rows touched per statement, for postgresql.rows.scanned. */
     rows: { seqScanReservations: 380000, indexScanReservations: 3, inventorySelect: 1, inventoryBatchSelect: 9, productsSelect: 24 },
     /** CREATE INDEX CONCURRENTLY adds this many cores of load while it runs. */

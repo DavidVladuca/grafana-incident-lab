@@ -54,7 +54,11 @@ export class Runner {
     return this.timer !== null;
   }
 
-  /** Start a new run. Body: { seed?, state?, scenario?, backfillMinutes?, runId? }. */
+  /**
+   * Start a new run. Body: { seed?, state?, scenario?, backfillMinutes?, leadMinutes?, runId? }.
+   * `leadMinutes` is the part of the backfill that already runs the starting state, so a fault that builds up
+   * slowly is visible from the first moment.
+   */
   async start(body: Record<string, unknown>): Promise<Validation<Record<string, unknown>>> {
     const errors: string[] = [];
     let state = this.defaults.state ?? INITIAL_STATE;
@@ -75,6 +79,8 @@ export class Runner {
     }
     const bf = body.backfillMinutes ?? this.defaults.backfillMinutes ?? 20;
     if (typeof bf !== 'number' || !(bf >= 0 && bf <= MAX_BACKFILL_MIN)) errors.push(`backfillMinutes must be a number between 0 and ${MAX_BACKFILL_MIN}`);
+    const lead = body.leadMinutes ?? 0;
+    if (typeof lead !== 'number' || !(lead >= 0 && lead <= (typeof bf === 'number' ? bf : 0))) errors.push('leadMinutes must be a number between 0 and backfillMinutes');
     if (body.seed !== undefined && typeof body.seed !== 'number' && typeof body.seed !== 'string') errors.push('seed must be a number or a string');
     if (errors.length) return { ok: false, errors };
 
@@ -82,6 +88,7 @@ export class Runner {
     const dt = CAL.tickSec * 1000;
     const now = this.clock.now();
     const backfillMin = bf as number;
+    const leadMin = lead as number;
     const startMs = Math.floor((now - backfillMin * 60_000) / dt) * dt;
     const seed = (body.seed as number | string | undefined) ?? now;
     const runId = typeof body.runId === 'string' ? body.runId : newRunId(now);
@@ -97,13 +104,15 @@ export class Runner {
     });
     this.engine = engine;
     if (backfillMin > 0) {
-      await engine.advanceTo(Math.floor(this.clock.now() / dt) * dt, 20);
+      const upToNow = () => Math.floor(this.clock.now() / dt) * dt;
+      await engine.advanceTo(leadMin > 0 ? Math.floor((now - leadMin * 60_000) / dt) * dt : upToNow(), 20);
       // Incident 1's "new deployment goes live" is a real, visible deploy in the data.
       engine.applyState(state, engine.lastTickEnd);
       engine.applyScenario(scenario);
+      if (leadMin > 0) await engine.advanceTo(upToNow(), 20);
     }
     this.startLoop(engine);
-    return { ok: true, value: { runId, seed, state, scenario, backfillMinutes: backfillMin, startedAt: new Date(startMs).toISOString(), transitions: engine.status().transitions } };
+    return { ok: true, value: { runId, seed, state, scenario, backfillMinutes: backfillMin, leadMinutes: leadMin, startedAt: new Date(startMs).toISOString(), transitions: engine.status().transitions } };
   }
 
   private startLoop(engine: Engine): void {
