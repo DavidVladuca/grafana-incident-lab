@@ -47,5 +47,6 @@ describe('the lab does not ship the answers', () => {
     const code = outputs.map((o) => (o.type === 'chunk' ? o.code : '')).join('\n');
     expect(code).toContain('application.memory_leak'); // the list itself is in the bundle
     for (const key of ['primaryIds', 'presentSecondaryIds', 'wrongExampleIds', 'diagnosisDefinitions']) expect(code).not.toContain(key);
+    expect(code).not.toContain('Correct: you found the root cause'); // feedback texts stay with the game server
   });
 });

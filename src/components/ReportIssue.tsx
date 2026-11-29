@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { CircleCheck, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { diagnosisCategories } from '../data/diagnoses';
+import type { DiagnosisFeedback } from '../game/diagnose';
+import { type Attempt, ReportResult, verdictNames } from './ReportResult';
 
 interface ReportIssueProps {
   selectedId: string | null;
   onSelect: (diagnosisId: string) => void;
-  /** Set once a report has been submitted; the page then shows a confirmation. */
-  submittedId: string | null;
+  /** The verdict being shown; null while the list is shown. */
+  feedback: DiagnosisFeedback | null;
+  /** Everything reported in this incident, oldest first. */
+  attempts: Omit<Attempt, 'label'>[];
+  /** A report is being checked, or the last one could not be. */
+  sending: boolean;
+  error: string | null;
   onSubmit: (diagnosisId: string) => void;
+  /** Leave a close or wrong verdict and pick again. */
+  onRetry: () => void;
   onClose: () => void;
 }
 
 const allEntries = diagnosisCategories.flatMap((c) => c.entries);
+const labelOf = (id: string) => allEntries.find((e) => e.id === id)?.label ?? id;
 
 /** Categories with only the entries that contain every word of the query (in the name, description or category). */
 function matching(query: string) {
@@ -27,20 +37,22 @@ function matching(query: string) {
     .filter((category) => category.entries.length > 0);
 }
 
-/** Covers the workspace. The list is the same in every incident and never hints at the answer. */
-export function ReportIssue({ selectedId, onSelect, submittedId, onSubmit, onClose }: ReportIssueProps) {
+/**
+ * Covers the workspace. The list is the same in every incident and never hints at the answer; it only marks the
+ * problems the player has already reported.
+ */
+export function ReportIssue({ selectedId, onSelect, feedback, attempts, sending, error, onSubmit, onRetry, onClose }: ReportIssueProps) {
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
 
   const selected = allEntries.find((e) => e.id === selectedId);
-  const submitted = allEntries.find((e) => e.id === submittedId);
   const categories = matching(query);
 
-  // Focus the search on opening, and the Close button once the report is in (the search is gone by then).
+  // Focus the search on the list, and the verdict's button once a report is in (the search is gone by then).
   useEffect(() => {
-    (searchRef.current ?? closeRef.current)?.focus();
-  }, [submittedId]);
+    (searchRef.current ?? actionRef.current)?.focus();
+  }, [feedback]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -55,10 +67,12 @@ export function ReportIssue({ selectedId, onSelect, submittedId, onSubmit, onClo
           <h2 className="report__title" id="report-title">
             Report issue
           </h2>
-          <p className="report__lead">Select the problem you think is causing the incident.</p>
+          <p className="report__lead">
+            {feedback ? 'Here is how your report holds up.' : 'Select the problem you think is causing the incident.'}
+          </p>
         </div>
 
-        {!submitted && (
+        {!feedback && (
           <label className="report__search">
             <Search size={15} strokeWidth={1.75} />
             <input
@@ -80,25 +94,20 @@ export function ReportIssue({ selectedId, onSelect, submittedId, onSubmit, onClo
           </label>
         )}
 
-        <button ref={closeRef} className="report__close" onClick={onClose}>
+        <button className="report__close" onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
           Close
         </button>
       </header>
 
-      {submitted ? (
-        <div className="report__body">
-          <div className="report__done" role="status">
-            <CircleCheck className="report__done-icon" size={20} strokeWidth={1.75} />
-            <div>
-              <p className="report__done-title">Report submitted</p>
-              <p className="report__done-text">
-                You reported <strong>{submitted.label}</strong>. Close this page and choose a remediation action in the
-                Repairing panel below.
-              </p>
-            </div>
-          </div>
-        </div>
+      {feedback ? (
+        <ReportResult
+          feedback={feedback}
+          label={labelOf(feedback.diagnosisId)}
+          attempts={attempts.map((a) => ({ ...a, label: labelOf(a.diagnosisId) }))}
+          actionRef={actionRef}
+          onContinue={feedback.verdict === 'correct' ? onClose : onRetry}
+        />
       ) : (
         <>
           <div className="report__body">
@@ -111,16 +120,20 @@ export function ReportIssue({ selectedId, onSelect, submittedId, onSubmit, onClo
                     <h3 className="rcat__title">{category.name}</h3>
                     {category.entries.map((entry) => {
                       const checked = entry.id === selectedId;
+                      const tried = attempts.find((a) => a.diagnosisId === entry.id)?.verdict;
                       return (
                         <button
                           key={entry.id}
                           role="radio"
                           aria-checked={checked}
-                          className={`problem${checked ? ' problem--selected' : ''}`}
+                          className={`problem${checked ? ' problem--selected' : ''}${tried ? ` problem--${tried}` : ''}`}
                           onClick={() => onSelect(entry.id)}
                         >
                           <span className="problem__radio" />
-                          <span className="problem__label">{entry.label}</span>
+                          <span className="problem__label">
+                            {entry.label}
+                            {tried && <span className={`chip chip--${tried}`}>{verdictNames[tried]}</span>}
+                          </span>
                           <span className="problem__desc">{entry.description}</span>
                         </button>
                       );
@@ -133,7 +146,9 @@ export function ReportIssue({ selectedId, onSelect, submittedId, onSubmit, onClo
 
           <footer className="report__footer">
             <span className="report__selection" aria-live="polite">
-              {selected ? (
+              {error ? (
+                <span className="report__error">{error} Try submitting again.</span>
+              ) : selected ? (
                 <>
                   Selected: <strong>{selected.label}</strong>
                 </>
@@ -142,11 +157,11 @@ export function ReportIssue({ selectedId, onSelect, submittedId, onSubmit, onClo
               )}
             </span>
             <button
-              className={`apply-btn${selected ? ' apply-btn--ready' : ''}`}
-              aria-disabled={!selected}
-              onClick={() => selected && onSubmit(selected.id)}
+              className={`apply-btn${selected && !sending ? ' apply-btn--ready' : ''}`}
+              aria-disabled={!selected || sending}
+              onClick={() => selected && !sending && onSubmit(selected.id)}
             >
-              Submit report
+              {sending ? 'Checking…' : 'Submit report'}
             </button>
           </footer>
         </>

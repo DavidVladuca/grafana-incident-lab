@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { gameServer } from './server/game/plugin.ts';
 
 export default defineConfig(({ mode }) => {
   // Ports of the local services, from server/.env when it sets them. Restart the dev server after changing them.
@@ -9,7 +10,8 @@ export default defineConfig(({ mode }) => {
   const simPort = env.SIM_PORT || '4400';
 
   return {
-    plugins: [react()],
+    // gameServer grades reported problems (src/game/diagnose.ts).
+    plugins: [react(), gameServer(resolve(__dirname, 'grafana_incident_tree_FINAL_ARCHITECTURE.json'))],
     define: {
       // The Open Grafana button (src/game/services.ts).
       __GRAFANA_URL__: JSON.stringify(`http://localhost:${grafanaPort}`),

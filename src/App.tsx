@@ -8,6 +8,7 @@ import { InvestigationBar } from './components/InvestigationBar';
 import { RemediationBar } from './components/RemediationBar';
 import { ReportIssue } from './components/ReportIssue';
 import { StartScreen } from './components/StartScreen';
+import { type DiagnosisFeedback, submitDiagnosis } from './game/diagnose';
 
 /** Each incident starts in investigation; submitting a report moves it to repairing. */
 type Stage = 'investigation' | 'repairing';
@@ -17,9 +18,12 @@ export default function App() {
   const [activeIndex] = useState(0);
   const [stage, setStage] = useState<Stage>('investigation');
   const [reportOpen, setReportOpen] = useState(false);
-  // The diagnosis picked on the report page, and the one submitted. Both belong to the current incident.
+  // The report page: the picked diagnosis, the verdict on screen and every graded attempt, for the current incident.
   const [pickedId, setPickedId] = useState<string | null>(null);
-  const [reportedId, setReportedId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<DiagnosisFeedback | null>(null);
+  const [attempts, setAttempts] = useState<Pick<DiagnosisFeedback, 'diagnosisId' | 'verdict'>[]>([]);
+  const [sending, setSending] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
 
   const incident = incidents[activeIndex];
@@ -33,12 +37,30 @@ export default function App() {
   useEffect(() => {
     setReportOpen(false);
     setPickedId(null);
-    setReportedId(null);
+    setFeedback(null);
+    setAttempts([]);
+    setReportError(null);
   }, [incident.id]);
 
-  const submitReport = (diagnosisId: string) => {
-    setReportedId(diagnosisId);
-    setStage('repairing');
+  // Only a correct report moves the incident on to repairing.
+  const submitReport = async (diagnosisId: string) => {
+    setSending(true);
+    setReportError(null);
+    try {
+      const result = await submitDiagnosis(incident.id, diagnosisId);
+      const { verdict } = result;
+      setFeedback(result);
+      setAttempts((list) => [...list.filter((a) => a.diagnosisId !== diagnosisId), { diagnosisId, verdict }]);
+      if (verdict === 'correct') setStage('repairing');
+    } catch {
+      setReportError('The report could not be checked.');
+    } finally {
+      setSending(false);
+    }
+  };
+  const retryReport = () => {
+    setFeedback(null);
+    setPickedId(null);
   };
   const closeReport = useCallback(() => setReportOpen(false), []);
 
@@ -63,8 +85,12 @@ export default function App() {
           <ReportIssue
             selectedId={pickedId}
             onSelect={setPickedId}
-            submittedId={reportedId}
+            feedback={feedback}
+            attempts={attempts}
+            sending={sending}
+            error={reportError}
             onSubmit={submitReport}
+            onRetry={retryReport}
             onClose={closeReport}
           />
         )}

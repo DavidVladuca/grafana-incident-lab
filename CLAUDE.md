@@ -15,6 +15,7 @@ Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), 
 - `src/components/` — `StartScreen`, `Header`, `BrowserPanel` (mock browser), `IncidentPanel`, `InvestigationBar`, `ReportIssue` (covers the workspace), `RemediationBar`, `LabLogo`
 - `src/game/services.ts` — start page health checks (through the Vite proxy in `vite.config.ts`) and the Open Grafana address
 - `server/scripts/build-player-dashboards.mjs` — generates the player dashboards (`npm run dashboards:build`), linted by `test/lab/dashboards.test.ts`
+- `server/game/` — grades a reported problem (`POST /game/diagnosis`, mounted in the Vite server); verdicts come from the design JSON, feedback texts from `server/game/feedback/` (Incident 1 only so far); `src/game/diagnose.ts` calls it
 - `src/data/incidents.ts` — mock incidents/reviews/options; to be replaced by real simulation state
 - `src/data/start.ts` — start page text
 - `src/data/diagnoses.ts` — the Report issue list: IDs, names and neutral descriptions, mirroring the design (checked by `test/lab/diagnoses.test.ts`)
@@ -25,12 +26,12 @@ Stack: React 18, TypeScript (strict, `noUnusedLocals`/`noUnusedParameters` on), 
 
 ## Architecture
 Built so far (see `docs/plans/`):
-- **Lab UI** (`src/App.tsx`, `src/components/`, `src/styles.css`) — start page, incident view, investigation and remediation bars. It **stays where it is**; do not move it into `src/lab/` while others are working on it. The incident view is still mock: it always shows the first incident, any report is accepted and **Apply action** does nothing.
+- **Lab UI** (`src/App.tsx`, `src/components/`, `src/styles.css`) — start page, incident view, investigation and remediation bars. It **stays where it is**; do not move it into `src/lab/` while others are working on it. The incident view is still mock: it always shows the first incident and **Apply action** does nothing. Reports are graded (correct / close / wrong); only a correct one moves on to repairing.
 - **Shop** (`src/shop/`) — own hash router and CSS, so styles never collide with the lab. Home, catalog, product, cart, checkout, payments, orders, wishlist. Catalog data in `src/data/shop.ts`, images in `public/shop/`; cart and wishlist in `src/shop/store.ts` (localStorage, shared across tabs). It posts its route and title to `BrowserPanel` via postMessage (`wintergear:location`). Its failures come from `src/sim/state.ts` (localStorage and BroadcastChannel) through the fake API in `src/shop/api.ts`, not from the generator.
 - **Telemetry** — `telemetry-sim` (:4400) sends metrics, logs and traces through the OTel Collector to Prometheus, Loki and Tempo. Grafana (:3000) shows four player dashboards; the *Internal* folder is Admin-only.
 - **Lab to services** — the lab calls only the two health endpoints (start page, and the run ID for **Open Grafana**). It must never call the generator's other endpoints: they contain the answers.
 
-Not built yet: game logic (diagnosis checks, applying actions, the incident timeline), and a shop and reviews that follow the generator's run.
+Not built yet: game logic (applying actions, the incident timeline, diagnosis checks past Incident 1), and a shop and reviews that follow the generator's run.
 
 For a more detailed overview of the project architecture, incident progression,
 decision paths, intermediary nodes, and persistent consequences, consult
