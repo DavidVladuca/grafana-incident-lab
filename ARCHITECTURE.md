@@ -64,7 +64,7 @@ A 10-week educational incident investigation lab for two student developers, wit
 
 **I2 — Black Friday 5× (75 checkout rps).** Four major entry families: A unindexed new-release reservations scan, B legacy N+1, C database connection ceiling (with contributing unindexed query and active leak), D index + memory leak both relevant. There are four tailored recovery choices for each entry. Outcomes retain *all* state fields. Optional intermediary only on AB, AC, CB/DA, DC. If a diagnosis was already accepted, don't re-quiz the same cause.
 
-**I3 — Shared primary payment provider slowdown.** At 75 rps the primary provider has 4–6 s slow tail and ~8% HTTP 5xx; an external call held inside an inventory DB transaction triggers a lock convoy. All 16 stage-two entry states share this primary structural diagnosis, but contributing faults/costs vary. Choice A toggles a **prevalidated transaction-safe feature flag**, not a release rollout. Choice B uses payment timeout+breaker, C failover to secondary, D is state-specific remediation or mitigation. No intermediate after I3. Recur with both providers slow to expose failover-only strategies.
+**I3 — Shared primary payment provider slowdown.** At 75 rps the primary provider has 4–6 s slow tail and ~8% HTTP 5xx (the simulator currently shows about 5%); an external call held inside an inventory DB transaction triggers a lock convoy. All 16 stage-two entry states share this primary structural diagnosis, but contributing faults/costs vary. Choice A toggles a **prevalidated transaction-safe feature flag**, not a release rollout. Choice B uses payment timeout+breaker, C failover to secondary, D is state-specific remediation or mitigation. No intermediate after I3. Recur with both providers slow to expose failover-only strategies.
 
 ## 3. Exact main choices by stage
 
@@ -429,13 +429,13 @@ This section reproduces the scenario, evidence, diagnoses and immediate/later ac
 
 **Configuration relative to initial state:** `memoryLeak=false`; `release="new-safe"`
 
-**Symptoms:** Checkout is slow and times out; product browsing stays mostly responsive. Connection-pool wait grows while payment latency remains normal.
+**Symptoms:** Checkout is slow and times out; most product pages stay quick, but the slowest wait about 2 s too. Connection-pool wait grows while payment latency remains normal.
 
 **Root cause:** Database → Missing composite index on reservations(sku, status) for availability checks.
 
 **Secondary causes / symptoms:** Database → pool saturation and slow query execution are observable effects of the missing index. Traffic is the trigger, not the actionable defect.
 
-**Grafana evidence:** Traces: db.availability_check performs a long scan, then pool.acquire wait; payment span stays flat. Metrics: DB query latency and scan count high, pool wait high; moderate DB CPU. Logs: slow SELECT with sequential scan, no index usage.
+**Grafana evidence:** Traces: db.availability_check performs a long scan, then pool.acquire wait; payment span stays flat. Metrics: sequential scan count about 5× higher (each lookup is no slower than before the sale), pool wait high; moderate DB CPU. Logs: slow SELECT with sequential scan, no index usage.
 
 **Primary diagnosis IDs:** `database.missing_index`.  
 **Close / present secondary IDs:** `database.pool_wait`, `database.query_saturation`, `traffic.spike`.  
@@ -529,13 +529,13 @@ This section reproduces the scenario, evidence, diagnoses and immediate/later ac
 
 **Configuration relative to initial state:** `memoryLeak=false`; `release="new-safe"`; `indexPresent=true`
 
-**Symptoms:** Availability reads are fast and the index is in place, yet checkouts on popular SKUs queue and the pool runs hot. Provider traces now last 4–6 s under sustained high traffic.
+**Symptoms:** The index is in place and queries are quick, yet most requests across the whole shop fail waiting for a database connection. Provider traces now last 4–6 s under sustained high traffic.
 
 **Root cause:** Application / Code → External call inside DB transaction (payment authorization holds a DB transaction, the inventory row lock and a pooled connection while the provider responds). The slow provider is the trigger and has no local fix; this is the earliest-binding actionable defect in this path.
 
 **Secondary causes / symptoms:** Database → long-held row locks and pool exhaustion are consequences; External Dependencies → provider latency/5xx is the trigger (no local fix); latent defects: missing circuit breaker/timeout and non-idempotent payment retries.
 
-**Grafana evidence:** Traces: BEGIN → UPDATE inventory → payment span 4–6 s nested inside the transaction → COMMIT. Metrics: lock-wait and idle-in-transaction connections per SKU climb, pool in-use pegged at the cap, DB CPU modest. Logs: lock/pool acquire timeouts.
+**Grafana evidence:** Traces: BEGIN → UPDATE inventory → payment span 4–6 s nested inside the transaction → COMMIT. Metrics: idle-in-transaction connections and lock wait time climb, pool in-use pegged at the cap, DB CPU low. Logs: lock/pool acquire timeouts.
 
 **Primary diagnosis IDs:** `application.payment_in_transaction`.  
 **Close / present secondary IDs:** `database.long_held_locks`, `database.pool_wait`, `payment.provider_degradation`, `payment.missing_guard`, `payment.nonidempotent_retry`.  
@@ -635,7 +635,7 @@ This section reproduces the scenario, evidence, diagnoses and immediate/later ac
 
 **Secondary causes / symptoms:** Database → long-held row locks and pool exhaustion are consequences; External Dependencies → provider latency/5xx is the trigger (no local fix); latent defects: missing circuit breaker/timeout and non-idempotent payment retries.
 
-**Grafana evidence:** Traces: BEGIN → UPDATE inventory → payment span 4–6 s nested inside the transaction → COMMIT. Metrics: lock-wait and idle-in-transaction connections per SKU climb, pool in-use pegged at the cap, DB CPU modest. Logs: lock/pool acquire timeouts.
+**Grafana evidence:** Traces: BEGIN → UPDATE inventory → payment span 4–6 s nested inside the transaction → COMMIT. Metrics: idle-in-transaction connections and lock wait time climb, pool in-use pegged at the cap, DB CPU low. Logs: lock/pool acquire timeouts.
 
 **Primary diagnosis IDs:** `application.payment_in_transaction`.  
 **Close / present secondary IDs:** `database.long_held_locks`, `database.pool_wait`, `payment.provider_degradation`, `payment.missing_guard`, `payment.nonidempotent_retry`.  
