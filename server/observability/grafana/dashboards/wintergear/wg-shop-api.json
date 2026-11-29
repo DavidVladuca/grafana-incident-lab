@@ -1403,6 +1403,35 @@
         }
       ],
       "id": 30
+    },
+    {
+      "type": "table",
+      "title": "Slow successful requests (over 3 s)",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "query": "{ resource.service.name = \"shop-api\" && resource.lab.run_id = \"$run\" && kind = server && status != error && duration > 3s }",
+          "limit": 20,
+          "tableType": "traces"
+        }
+      ],
+      "description": "Requests that took more than 3 seconds and still succeeded; select one to open its trace. Empty while there are none.",
+      "id": 31
     }
   ]
 }

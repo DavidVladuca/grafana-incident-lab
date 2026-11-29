@@ -225,6 +225,17 @@ write('wg-shop-api', 'shop-api', (b) => {
     2,
     10,
   );
+  // Listed apart: while many requests fail, the list above holds hardly any of the slow ones that got through.
+  b.layout(
+    [
+      {
+        ...traces('Slow successful requests (over 3 s)', '{ resource.service.name = "shop-api" && resource.lab.run_id = "$run" && kind = server && status != error && duration > 3s }'),
+        description: 'Requests that took more than 3 seconds and still succeeded; select one to open its trace. Empty while there are none.',
+      },
+    ],
+    1,
+    10,
+  );
 });
 
 // ------------------------------------------------------------------------------------------------ PostgreSQL
