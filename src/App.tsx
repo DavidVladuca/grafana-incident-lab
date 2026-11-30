@@ -3,6 +3,7 @@ import { resolveIncident, startIncident } from './sim/state';
 import { investigationSteps } from './data/investigation';
 import { Header } from './components/Header';
 import { BrowserPanel } from './components/BrowserPanel';
+import { EndScreen } from './components/EndScreen';
 import { IncidentPanel } from './components/IncidentPanel';
 import { InvestigationBar } from './components/InvestigationBar';
 import { RecoveryBar } from './components/RecoveryBar';
@@ -99,13 +100,18 @@ export default function App() {
     );
   }
 
+  // A finished game shows its result until a new one begins, whatever has happened to its simulation since.
+  if (game?.debrief) {
+    return (
+      <div className="app app--screen">
+        <Header current={game.incidentCount} total={game.incidentCount} />
+        <EndScreen debrief={game.debrief} onPlayAgain={startNew} starting={starting} error={startError} />
+      </div>
+    );
+  }
+
   if (!playing || leaving || starting) {
-    const note =
-      game?.phase === 'finished'
-        ? 'You finished your last game.'
-        : game?.simulation === 'lost' && !starting
-          ? 'The simulation was restarted, so your last game cannot go on.'
-          : null;
+    const note = game?.simulation === 'lost' && !starting ? 'The simulation was restarted, so your last game cannot go on.' : null;
     return (
       <div className="app app--screen">
         <Header current={0} total={playing?.incidentCount ?? 0} />
@@ -170,7 +176,7 @@ export default function App() {
           unavailable={unavailable}
         />
       ) : (
-        <InvestigationBar steps={investigationSteps} activeStep={0} onReport={() => setReportOpen(true)} />
+        <InvestigationBar steps={investigationSteps} onReport={() => setReportOpen(true)} />
       )}
     </div>
   );

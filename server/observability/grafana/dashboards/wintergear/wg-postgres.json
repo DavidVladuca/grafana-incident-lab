@@ -646,7 +646,7 @@
     {
       "type": "timeseries",
       "title": "Index build progress",
-      "description": "Only has data while an index is being built.",
+      "description": "Has data from the start of an index build; 100% once it is done.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

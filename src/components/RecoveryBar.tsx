@@ -1,5 +1,7 @@
-import { ArrowRight, Check } from 'lucide-react';
-import type { Outcome, Recovery } from '../game/session';
+import { useEffect, useState } from 'react';
+import { ArrowRight, Check, Clock } from 'lucide-react';
+import { EARLY_CALL_PAUSE_SEC, type Outcome, type Recovery } from '../game/session';
+import { NotYetPopover } from './NotYetPopover';
 
 interface RecoveryBarProps {
   /** Title of the applied action. */
@@ -16,15 +18,46 @@ interface RecoveryBarProps {
   error: string | null;
 }
 
+/** Seconds left of the pause that follows each "not yet" answer: the signals need time to change. */
+function usePause(unsettled: string[]): number {
+  const [left, setLeft] = useState(0);
+
+  useEffect(() => {
+    const until = unsettled.length ? Date.now() + EARLY_CALL_PAUSE_SEC * 1000 : 0;
+    // Counted from the clock, so a tab left in the background catches up.
+    const remaining = () => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+    setLeft(remaining());
+    if (!until) return;
+    const timer = window.setInterval(() => {
+      setLeft(remaining());
+      if (!remaining()) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [unsettled]);
+
+  return left;
+}
+
 /**
  * The bottom bar after the right action: what to watch while the player decides whether the incident is over, then,
  * once the metrics agree, what showed it and what comes next.
  */
 export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, onContinue, busy, error }: RecoveryBarProps) {
   const early = !outcome && unsettled.length > 0;
+  const waitSec = usePause(unsettled);
+  const paused = !outcome && waitSec > 0;
+  const blocked = busy || paused;
+  // The popup opens with each new answer; this remembers the one the player has closed.
+  const [dismissed, setDismissed] = useState<string[] | null>(null);
+  const open = early && dismissed !== unsettled;
+
+  let label = 'Mark as resolved';
+  if (outcome) label = outcome.next ? 'Continue' : 'Finish';
+  else if (busy) label = 'Checking…';
+  else if (paused) label = `Check again in ${waitSec} s`;
 
   return (
-    <section className="remediation remediation--repairing" aria-label={outcome ? 'Resolved' : 'Verifying'}>
+    <section className={`remediation remediation--${outcome ? 'resolved' : 'verifying'}`} aria-label={outcome ? 'Resolved' : 'Verifying'}>
       <div className="status">
         <span className="status__dot" />
         <span className="status__title">{outcome ? 'Resolved' : 'Verifying'}</span>
@@ -33,17 +66,15 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, o
             <span className="status__error">{error}</span>
           ) : outcome ? (
             'The metrics agree: the incident is over.'
-          ) : early ? (
-            <>
-              <strong className="status__early">Not resolved yet.</strong>
-              <ul className="status__unsettled">
-                {unsettled.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            </>
           ) : (
-            recovery.summary
+            <div className="status__stack">
+              <span className={early ? 'status__covered' : undefined}>{recovery.summary}</span>
+              {early && (
+                <button type="button" className="status__why" aria-expanded={open} onClick={() => setDismissed(null)}>
+                  Not resolved yet · Why?
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -72,16 +103,20 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, o
       <span className="remediation__sep remediation__sep--right" />
 
       <div className="remediation__apply">
-        <button
-          className={`apply-btn apply-btn--wide${busy ? '' : ' apply-btn--ready'}`}
-          aria-disabled={busy}
-          onClick={() => !busy && (outcome ? onContinue() : onResolve())}
-        >
-          {outcome ? <ArrowRight size={17} strokeWidth={1.6} /> : <Check size={17} strokeWidth={1.8} />}
-          <span className="apply-btn__label">
-            {outcome ? (outcome.next ? 'Continue' : 'Finish') : busy ? 'Checking…' : 'Mark as resolved'}
-          </span>
-        </button>
+        <div className="resolve">
+          <div className="notyet-anchor" role="status">
+            {open && <NotYetPopover reasons={unsettled} onClose={() => setDismissed(unsettled)} />}
+          </div>
+          <button
+            className={`apply-btn apply-btn--wide${blocked ? '' : ' apply-btn--ready'}`}
+            aria-disabled={blocked}
+            onClick={() => !blocked && (outcome ? onContinue() : onResolve())}
+          >
+            {outcome ? <ArrowRight size={17} strokeWidth={1.6} /> : paused ? <Clock size={17} strokeWidth={1.8} /> : <Check size={17} strokeWidth={1.8} />}
+            <span className="apply-btn__label">{label}</span>
+            {paused && <span className="apply-btn__wait" style={{ animationDuration: `${EARLY_CALL_PAUSE_SEC}s` }} aria-hidden="true" />}
+          </button>
+        </div>
         {outcome?.next && <p className="upnext">Next: {outcome.next}</p>}
       </div>
     </section>

@@ -1057,12 +1057,6 @@ button:focus-visible,
   color: #e3e5e8;
 }
 
-.istep--active .istep__num {
-  background: #f97d0e;
-  box-shadow: none;
-  color: #1d0f05;
-}
-
 .istep__title {
   font-size: 13px;
   font-weight: 600;
@@ -1507,14 +1501,39 @@ button:focus-visible,
   list-style: none;
 }
 
-/* ================= Repairing stage: green accent ================= */
+/* ================= Stage colours ================= */
 
+/* Investigation keeps the orange accent; each later stage has its own colour. White text on --stage-btn and
+   --stage-off-text on --stage-off stay above 4.5:1. */
 .remediation--repairing {
-  --stage: #3fb950;
-  --stage-tint: #1b2a21;
+  --stage: #58a6ff;
+  --stage-tint: #17243a;
+  --stage-btn: #1f6feb;
+  --stage-btn-hover: #1a62d0;
+  --stage-off: #18263f;
+  --stage-off-border: #264063;
+  --stage-off-text: #8fb2e8;
 }
 
-.remediation--repairing .status__dot {
+.remediation--verifying {
+  --stage: #a371f7;
+  --stage-btn: #8250df;
+  --stage-btn-hover: #7343c9;
+  --stage-off: #2a2142;
+  --stage-off-border: #433368;
+  --stage-off-text: #b9a3e8;
+}
+
+.remediation--resolved {
+  --stage: #3fb950;
+  --stage-btn: #238636;
+  --stage-btn-hover: #1d7a30;
+  --stage-off: #1d3324;
+  --stage-off-border: #2a4a33;
+  --stage-off-text: #8fbf9c;
+}
+
+:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .status__dot {
   background: var(--stage);
 }
 
@@ -1533,22 +1552,25 @@ button:focus-visible,
   background: var(--stage);
 }
 
-/* Disabled Apply: muted green (mirrors the muted brown of the investigation stage) */
-.remediation--repairing .apply-btn {
-  border-color: #2a4a33;
-  background: #1d3324;
-  color: #7fa58a;
+/* The disabled button: the stage colour, muted */
+:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .apply-btn {
+  border-color: var(--stage-off-border);
+  background: var(--stage-off);
+  color: var(--stage-off-text);
 }
 
-.remediation--repairing .apply-btn--ready {
-  border-color: #2ea043;
-  background: #238636;
+:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .apply-btn--ready {
+  border-color: var(--stage);
+  background: var(--stage-btn);
   color: #ffffff;
 }
 
-.remediation--repairing .apply-btn--ready:hover {
-  border-color: #3fb950;
-  background: #2ea043;
+:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .apply-btn--ready:hover {
+  background: var(--stage-btn-hover);
+}
+
+:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) :is(.apply-btn, .option):focus-visible {
+  outline-color: var(--stage);
 }
 
 /* ================= Start page ================= */
@@ -1860,13 +1882,324 @@ button:focus-visible,
   color: #f0b429;
 }
 
-.status__unsettled {
+/* While a call was too early, the line that reopens the popup takes the place of the summary without changing the
+   height of the bar: the summary stays, unseen, underneath. */
+.status__stack {
+  display: grid;
+}
+
+.status__stack > * {
+  grid-area: 1 / 1;
+}
+
+.status__covered {
+  visibility: hidden;
+}
+
+.status__why {
+  align-self: start;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  color: #f0b429;
+  cursor: pointer;
+}
+
+.status__why:hover {
+  text-decoration: underline;
+}
+
+/* ================= "Not resolved yet" popup, above Mark as resolved ================= */
+
+.resolve {
+  position: relative;
+}
+
+.resolve .apply-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Fills along the button while it is paused */
+.apply-btn__wait {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--stage);
+  transform-origin: left;
+  animation: apply-wait linear forwards;
+}
+
+@keyframes apply-wait {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.notyet-anchor {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  z-index: 20;
+}
+
+.notyet {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px 1fr 22px;
+  column-gap: 10px;
+  align-items: center;
+  width: min(292px, calc(100vw - 40px));
+  padding: 12px 10px 12px 14px;
+  border: 1px solid #8a6a1f;
+  border-radius: var(--radius-lg);
+  background: #26210f;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  animation: notyet-in 0.16s ease-out;
+}
+
+/* The pointer to the button */
+.notyet::after {
+  content: '';
+  position: absolute;
+  right: 78px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border-right: 1px solid #8a6a1f;
+  border-bottom: 1px solid #8a6a1f;
+  background: #26210f;
+  transform: rotate(45deg);
+}
+
+.notyet > svg {
+  color: #f0b429;
+}
+
+.notyet__title {
+  font-size: 13.5px;
+  color: #f0b429;
+}
+
+.notyet__close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.notyet__close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.notyet__when,
+.notyet__reasons {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.notyet__when {
   margin: 4px 0 0;
-  padding-left: 16px;
+  color: var(--text-secondary);
+}
+
+.notyet__reasons {
+  margin: 4px 0 0;
+  padding-left: 15px;
+  color: var(--text);
+}
+
+@keyframes notyet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* In the stacked bar the button sits under the checks, so the popup goes above the whole bar to leave them in view. */
+@media (max-width: 980px) {
+  .remediation {
+    position: relative;
+  }
+
+  .resolve {
+    position: static;
+  }
+
+  .notyet-anchor {
+    right: 12px;
+    bottom: calc(100% + 8px);
+  }
+
+  .notyet::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notyet {
+    animation: none;
+  }
+
+  .apply-btn__wait {
+    display: none;
+  }
 }
 
 .status__error {
   color: #f08c86;
+}
+
+/* ================= End screen ================= */
+.debrief {
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg-panel);
+}
+
+.debrief__inner {
+  width: min(1240px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 24px 0;
+}
+
+.debrief .start__title {
+  margin: 0;
+  text-align: center;
+}
+
+.debrief__totals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.debrief__totals > div {
+  min-width: 130px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-option);
+  border-radius: var(--radius);
+  background: var(--bg-option);
+  text-align: center;
+}
+
+.debrief dt {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.debrief dd {
+  margin: 0;
+}
+
+.debrief__totals dd {
+  margin-top: 2px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief__counting {
+  margin: -8px 0 14px;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+.debrief__incidents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.debrief__facts {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.debrief__facts dd {
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief__sub {
+  margin: 14px 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.debrief__reports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.debrief__note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.debrief__risks {
+  display: flex;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid var(--border-option);
+  border-radius: var(--radius);
+  background: var(--bg-option);
+}
+
+.debrief__risks > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.debrief__risks ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.debrief__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.debrief__grafana {
+  width: auto;
+  height: 42px;
+  margin: 0;
+}
+
+.debrief .start__status {
+  text-align: center;
 }
 
 /* ================= Narrow windows: every control stays on screen ================= */

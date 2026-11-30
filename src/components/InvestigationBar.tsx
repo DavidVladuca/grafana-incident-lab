@@ -3,12 +3,10 @@ import type { InvestigationStep } from '../data/investigation';
 
 interface InvestigationBarProps {
   steps: InvestigationStep[];
-  /** Zero-based index of the highlighted step (static for now). */
-  activeStep: number;
   onReport: () => void;
 }
 
-export function InvestigationBar({ steps, activeStep, onReport }: InvestigationBarProps) {
+export function InvestigationBar({ steps, onReport }: InvestigationBarProps) {
   return (
     <section className="remediation" aria-label="Investigation">
       <div className="status">
@@ -23,11 +21,7 @@ export function InvestigationBar({ steps, activeStep, onReport }: InvestigationB
         <h3 className="remediation__heading">Investigation steps</h3>
         <ol className="isteps">
           {steps.map((step, i) => (
-            <li
-              key={step.id}
-              className={`istep${i === activeStep ? ' istep--active' : ''}`}
-              aria-current={i === activeStep ? 'step' : undefined}
-            >
+            <li key={step.id} className="istep">
               <span className="istep__marker">
                 <span className="istep__num">{i + 1}</span>
               </span>

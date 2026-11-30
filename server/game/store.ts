@@ -5,14 +5,14 @@ import type { GamePhase } from '../../src/game/session.ts';
 import { PATH, type Action } from './path.ts';
 
 export interface SavedGame {
-  version: 2;
+  version: 3;
   runId: string;
   startedAtMs: number;
   /** Index into PATH. */
   step: number;
   phase: GamePhase;
-  /** When the open incident began. */
-  openedAtMs: number;
+  /** When each incident began, up to the open one. */
+  openedAtMs: number[];
   finishedAtMs: number | null;
   /** Everything the player did, for the end screen. */
   reports: { incidentId: string; diagnosisId: string; verdict: Verdict; atMs: number }[];
@@ -34,14 +34,14 @@ function isSavedGame(value: unknown): value is SavedGame {
   const g = value as Partial<SavedGame> | null;
   return (
     !!g &&
-    g.version === 2 &&
+    g.version === 3 &&
     typeof g.runId === 'string' &&
-    typeof g.openedAtMs === 'number' &&
     Number.isInteger(g.step) &&
     g.step! >= 0 &&
     g.step! < PATH.length &&
     PHASES.includes(g.phase!) &&
-    [g.reports, g.repairs, g.earlyCalls, g.resolutions].every(Array.isArray)
+    [g.openedAtMs, g.reports, g.repairs, g.earlyCalls, g.resolutions].every(Array.isArray) &&
+    g.openedAtMs!.length === g.step! + 1
   );
 }
 

@@ -12,6 +12,7 @@ const correct: Authored = {
       items: [
         { label: 'shop-api → Heap used vs limit', text: 'The heap rises steadily under traffic and only falls when a pod restarts.' },
         { label: 'shop-api → Garbage collection time', text: 'Collection takes a growing share of time as less memory can be freed.' },
+        { label: 'shop-api → Errors and warnings', text: 'Pods warn of long garbage collection pauses in the run-up to being killed.' },
         { label: 'Kubernetes → Cluster events', text: 'OOM kills and restarts begin after the new version is rolled out.' },
       ],
     },
@@ -39,6 +40,7 @@ const close: Record<string, Authored> = {
         title: 'Check these',
         items: [
           { label: 'Kubernetes → Cluster events', text: 'Read the reason given for each restart, and when the first one appeared.' },
+          { label: 'shop-api → Errors and warnings', text: 'Read what a pod warns about shortly before it is stopped.' },
           { label: 'shop-api → Pods', text: 'Compare the resource graphs just before and just after a restart.' },
         ],
       },
@@ -78,7 +80,10 @@ const ruledOut: Record<string, FeedbackItem> = {
   'application.worker_exhaustion': { label: 'shop-api → Requests in flight', text: 'A shortage of request slots would not explain why the trouble builds up and comes back in cycles.' },
   'application.inefficient_cpu': { label: 'shop-api → CPU usage per pod', text: 'The pods have plenty of CPU to spare.' },
   'application.non_atomic_inventory': { label: 'shop-api → Errors per second by type', text: 'Nothing points to orders disagreeing about stock.' },
-  'database.missing_index': { label: 'PostgreSQL → Database CPU', text: 'The database is lightly loaded at this traffic level.' },
+  'database.missing_index': {
+    label: 'PostgreSQL → Database CPU',
+    text: 'Some queries in the database log are slow, but the database copes easily with this traffic, so they are not what you are looking for now.',
+  },
   'database.connection_ceiling': { label: 'PostgreSQL → Backends vs maximum connections', text: 'Connections stay well below the limit and none are rejected.' },
   'database.query_saturation': { label: 'PostgreSQL → Database CPU', text: 'The database has plenty of CPU left.' },
   'database.long_held_locks': { label: 'PostgreSQL → Lock waits', text: 'Only the odd session waits for a lock, and the waits do not pile up after the new version goes out.' },

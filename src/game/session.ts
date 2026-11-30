@@ -8,6 +8,12 @@ import type { Verdict } from './diagnose.ts';
  */
 export type GamePhase = 'investigating' | 'choosing' | 'recovering' | 'resolved' | 'finished';
 
+/**
+ * After a call that came too early, the lab pauses "Mark as resolved" this long, and the game counts no further early
+ * call on that incident within it.
+ */
+export const EARLY_CALL_PAUSE_SEC = 15;
+
 /** Whether the running simulation is still the one this game started. */
 export type SimulationStatus = 'ok' | 'lost' | 'unreachable';
 
@@ -53,6 +59,40 @@ export interface Outcome {
   next: string | null;
 }
 
+export interface IncidentDebrief {
+  title: string;
+  /** Name of the cause the player found. */
+  cause: string;
+  /** Every report that counted, in order. */
+  reports: { label: string; verdict: Verdict }[];
+  firstTry: boolean;
+  /** Names of the real but secondary problems the player reported. */
+  closeCauses: string[];
+  /** Title of the applied repair. */
+  action: string;
+  /** From the incident opening to the correct report. */
+  toDiagnosisSec: number;
+  /** From the repair to the player's confirmed recovery. */
+  toRecoverySec: number;
+  earlyCalls: number;
+  /** The shop's requests while the incident was open; null when the metrics could not be read. */
+  requests: { total: number; failed: number } | null;
+}
+
+/** The result of a finished game. */
+export interface Debrief {
+  runId: string;
+  startedAtMs: number;
+  finishedAtMs: number;
+  incidents: IncidentDebrief[];
+  /** The design's rating of the player's side of the system where the game ended. */
+  rating: string;
+  /** What the design says is still at risk. */
+  risks: string[];
+  /** The payment provider is still degraded, which the rating does not cover. */
+  providerStillSlow: boolean;
+}
+
 export interface Game {
   runId: string;
   incidentId: string;
@@ -71,6 +111,8 @@ export interface Game {
   outcome: Outcome | null;
   /** The trouble is over for customers: the shop works again. */
   mended: boolean;
+  /** Set once the game is finished. */
+  debrief: Debrief | null;
   simulation: SimulationStatus;
 }
 

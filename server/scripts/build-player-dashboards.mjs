@@ -206,6 +206,7 @@ write('wg-shop-api', 'shop-api', (b) => {
     ts('Connection wait timeouts per second', [[`sum by (instance) (rate(db_client_connection_timeouts_total{${SHOP}}[${R}]))`, '{{instance}}']], { unit: 'ops' }),
     ts('Queries per request p50 / p95 (checkout)', [[hq(0.5, 'shop_db_queries_per_request', '', checkout), 'p50'], [hq(0.95, 'shop_db_queries_per_request', '', checkout), 'p95']], { min: 0 }),
     ts('Database operation latency p95', [[hq(0.95, 'db_client_operation_duration_seconds', 'db_collection_name, db_operation_name'), '{{db_operation_name}} {{db_collection_name}}']], { unit: 's' }),
+    ts('Database time by query', [[`sum by (db_operation_name, db_collection_name) (rate(db_client_operation_duration_seconds_sum{${SHOP}}[${R}]))`, '{{db_operation_name}} {{db_collection_name}}']], { unit: 's', min: 0, desc: 'Seconds the database spends on each query, per second: how often it runs times how long it takes.' }),
   ]);
   b.row('Payments and cache');
   b.layout([
@@ -219,7 +220,7 @@ write('wg-shop-api', 'shop-api', (b) => {
   b.row('Logs and traces');
   b.layout(
     [
-      logs('Error logs', '{service_name="shop-api"}', ' | severity_text="ERROR"'),
+      logs('Errors and warnings', '{service_name="shop-api"}', ' | severity_text=~"WARN|ERROR"'),
       { ...traces('Slow or failed requests', '{ resource.service.name = "shop-api" && resource.lab.run_id = "$run" && (status = error || duration > 1s) }') },
     ],
     2,
@@ -258,7 +259,7 @@ write('wg-postgres', 'PostgreSQL', (b) => {
     ts('Sequential vs index scans per second', [[`sum by (db_collection_name) (rate(postgresql_sequential_scans_total[${R}]))`, 'sequential {{db_collection_name}}'], [`sum by (db_collection_name) (rate(postgresql_index_scans_total[${R}]))`, 'index {{db_collection_name}}']], { unit: 'ops' }),
     ts('Rows scanned per second', [[`sum by (db_collection_name) (rate(postgresql_rows_scanned_total[${R}]))`, '{{db_collection_name}}']], { min: 0 }),
     ts('Database CPU', [[`system_cpu_utilization_ratio{job="wintergear/postgres"}`, 'cpu']], { unit: 'percentunit', min: 0, max: 1 }),
-    ts('Index build progress', [[`postgresql_index_build_progress_ratio`, '{{postgresql_index_name}}']], { unit: 'percentunit', min: 0, max: 1, desc: 'Only has data while an index is being built.' }),
+    ts('Index build progress', [[`postgresql_index_build_progress_ratio`, '{{postgresql_index_name}}']], { unit: 'percentunit', min: 0, max: 1, desc: 'Has data from the start of an index build; 100% once it is done.' }),
   ], 2);
   b.row('PgBouncer and Redis (empty when not in use)', true);
   b.layout([

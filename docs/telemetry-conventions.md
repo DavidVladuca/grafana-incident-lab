@@ -127,7 +127,7 @@ Names, units and attribute names come from the OpenTelemetry Collector contrib r
 | postgres | `postgresql.commits`, `postgresql.rollbacks` | counter, `1` | `db.namespace` | `postgresql_commits_total`, `postgresql_rollbacks_total` | always |
 | postgres | `postgresql.statement.timeouts` | counter, `{statement}` | none | `postgresql_statement_timeouts_total` | after the first cancelled statement |
 | postgres | `system.cpu.utilization` | gauge, `1` | none | `system_cpu_utilization_ratio` | always |
-| postgres | `postgresql.index.build.progress` | gauge, `1` | `postgresql.index.name` | `postgresql_index_build_progress_ratio` | during `CREATE INDEX CONCURRENTLY` |
+| postgres | `postgresql.index.build.progress` | gauge, `1` | `postgresql.index.name` | `postgresql_index_build_progress_ratio` | from the start of `CREATE INDEX CONCURRENTLY`; stays at 1 once done |
 | pgbouncer | `pgbouncer.clients` | updowncounter, `{client}` | `state` (`active`, `waiting`, `idle`) | `pgbouncer_clients` | PgBouncer is on |
 | pgbouncer | `pgbouncer.servers` | updowncounter, `{connection}` | `state` (`active`, `idle`) | `pgbouncer_servers` | PgBouncer is on |
 | redis | `redis.keyspace.hits`, `redis.keyspace.misses` | counter, `{hit}`, `{miss}` | none | `redis_keyspace_hits_total`, `redis_keyspace_misses_total` | the cache is on |

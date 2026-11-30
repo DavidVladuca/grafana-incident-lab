@@ -3,8 +3,9 @@
 // (marked as resolved, and the metrics agree) resolved -> (continue) the next incident; continuing after the last one
 // finishes the game.
 import type { DiagnosisFeedback } from '../../src/game/diagnose.ts';
-import type { ActionResponse, Game, GameResponse, Incident, ResolveResponse, SimulationStatus } from '../../src/game/session.ts';
+import { EARLY_CALL_PAUSE_SEC, type ActionResponse, type Debrief, type Game, type GameResponse, type Incident, type ResolveResponse, type SimulationStatus } from '../../src/game/session.ts';
 import { stories } from './content.ts';
+import { debriefOf } from './debrief.ts';
 import { createGrader } from './grade.ts';
 import type { Metrics } from './metrics.ts';
 import { BUILT_ACTION, PATH, readDesign, repair } from './path.ts';
@@ -12,8 +13,11 @@ import { recoveryOf, WINDOW_SEC, type Assessment } from './recovery.ts';
 import type { Simulator } from './simulator.ts';
 import type { SavedGame, Store } from './store.ts';
 
-/** Every game is the same run: a fixed seed, with the first problem already a few minutes old. */
-export const GAME_RUN = { seed: 42, backfillMinutes: 20, leadMinutes: 3 };
+/**
+ * Every game is the same run: a fixed seed, with the first problem already a few minutes old. Old enough that both pods
+ * have run out of memory once, so a player who is quick finds the evidence there (test/lab/game.test.ts checks it).
+ */
+export const GAME_RUN = { seed: 42, backfillMinutes: 20, leadMinutes: 6 };
 
 const TOO_SOON = 'The change has only just been applied. Give the signals a moment.';
 
@@ -38,6 +42,8 @@ export interface GameOptions {
 export function createGame({ designFile, simulator, metrics, store, now = Date.now }: GameOptions) {
   let saved = store.load();
   let busy = false;
+  /** The result of the finished game, kept once it is complete. */
+  let told: Debrief | null = null;
 
   const save = (next: SavedGame) => {
     store.save(next);
@@ -110,11 +116,12 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
 
   function story(game: SavedGame): Incident {
     const { title, summary, impact, affects, reportedBeforeSec, reviews, reviewsAfterRepair } = stories[PATH[game.step].incidentId];
-    const openSec = (now() - game.openedAtMs) / 1000;
+    const openedAtMs = game.openedAtMs[game.step];
+    const openSec = (now() - openedAtMs) / 1000;
     const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
     // The repair ends the complaints; other reviews follow it.
     const applied = repairOf(game);
-    const repairedSec = applied ? (applied.atMs - game.openedAtMs) / 1000 : Infinity;
+    const repairedSec = applied ? (applied.atMs - openedAtMs) / 1000 : Infinity;
     const arrived = [
       ...reviews.filter((r) => r.atSec <= repairedSec),
       ...(applied ? reviewsAfterRepair.map((r) => ({ ...r, atSec: repairedSec + r.atSec })) : []),
@@ -132,7 +139,15 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
     };
   }
 
-  function present(game: SavedGame, simulation: SimulationStatus, mended: boolean): Game {
+  async function result(game: SavedGame): Promise<Debrief> {
+    if (told?.runId === game.runId && told.finishedAtMs === game.finishedAtMs) return told;
+    const debrief = await debriefOf(game, readDesign(designFile), metrics);
+    // Asked again next time while a number is missing: the metrics may only be away for a moment.
+    if (debrief.incidents.every((i) => i.requests)) told = debrief;
+    return debrief;
+  }
+
+  function present(game: SavedGame, simulation: SimulationStatus, mended: boolean, debrief: Debrief | null): Game {
     const { incidentId } = PATH[game.step];
     const options = game.phase === 'investigating' ? null : listed(game);
     const applied = repairOf(game);
@@ -157,6 +172,7 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
       recovery: game.phase === 'recovering' || game.phase === 'resolved' ? stories[incidentId].recovery : null,
       outcome: game.phase === 'resolved' ? { proof: recovery(game).proof, next: stories[incidentId].next } : null,
       mended: resolved || mended,
+      debrief,
       simulation,
     };
   }
@@ -168,7 +184,8 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
     // Customers notice the recovery when it happens, whether or not the player has called it.
     const mended =
       game.phase === 'recovering' && simulation === 'ok' && (await assess(game).then((a) => a.recovered, () => false));
-    return { game: present(game, simulation, mended) };
+    const debrief = game.phase === 'finished' ? await result(game) : null;
+    return { game: present(game, simulation, mended, debrief) };
   }
 
   return {
@@ -182,7 +199,7 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
         const runId = await simulate(() => simulator.startRun({ ...GAME_RUN, state, scenario: first.scenario }));
         const atMs = now();
         save({
-          version: 2, runId, startedAtMs: atMs, step: 0, phase: 'investigating', openedAtMs: atMs, finishedAtMs: null,
+          version: 3, runId, startedAtMs: atMs, step: 0, phase: 'investigating', openedAtMs: [atMs], finishedAtMs: null,
           reports: [], repairs: [], earlyCalls: [], resolutions: [],
         });
         return view();
@@ -224,7 +241,7 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
         return { applied: true, ...(await view()) };
       }),
 
-    /** The player says the incident is over. The metrics decide; saying so too early is counted. */
+    /** The player says the incident is over. The metrics decide; saying so too early is counted, once per pause. */
     resolve: (): Promise<ResolveResponse> =>
       exclusively(async () => {
         const game = requireGame();
@@ -238,11 +255,11 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
           throw new GameError(502, 'The metrics cannot be read. Check that the lab services are running, then try again.');
         }
         const call = { incidentId: PATH[game.step].incidentId, atMs: now() };
-        save(
-          assessment.recovered
-            ? { ...game, phase: 'resolved', resolutions: [...game.resolutions, call] }
-            : { ...game, earlyCalls: [...game.earlyCalls, call] },
-        );
+        const last = game.earlyCalls[game.earlyCalls.length - 1];
+        if (assessment.recovered) save({ ...game, phase: 'resolved', resolutions: [...game.resolutions, call] });
+        else if (last?.incidentId !== call.incidentId || call.atMs - last.atMs >= EARLY_CALL_PAUSE_SEC * 1000) {
+          save({ ...game, earlyCalls: [...game.earlyCalls, call] });
+        }
         return { resolved: assessment.recovered, unsettled: assessment.unsettled, ...(await view()) };
       }),
 
@@ -255,7 +272,7 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
         if (next) {
           await requireSimulation(game);
           await simulate(() => simulator.applyScenario(next.scenario));
-          save({ ...game, step: game.step + 1, phase: 'investigating', openedAtMs: now() });
+          save({ ...game, step: game.step + 1, phase: 'investigating', openedAtMs: [...game.openedAtMs, now()] });
         } else {
           save({ ...game, phase: 'finished', finishedAtMs: now() });
         }

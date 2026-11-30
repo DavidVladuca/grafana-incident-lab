@@ -96,7 +96,7 @@ const incident02: Story = {
   recovery: {
     summary: 'Watch the change in Grafana. Mark it as resolved once you are convinced.',
     checks: [
-      { label: 'PostgreSQL → Sequential vs index scans', text: 'After a build of a minute or two, index scans take over from full reads of reservations.' },
+      { label: 'shop-api → Database time by query', text: 'After the index is built, in a minute or two, the time spent on the stock lookup falls to a small fraction.' },
       { label: 'shop-api → Requests waiting for a connection', text: 'The queue drains and stays empty.' },
       { label: 'shop-api → Checkout latency', text: 'It falls back to what it was before the sale.' },
     ],

@@ -13,7 +13,7 @@ Design source: `ARCHITECTURE.md` and `grafana_incident_tree_FINAL_ARCHITECTURE.j
 
 The game stays live. The countdown after an action goes away: the player watches Grafana and presses **Mark as resolved**, and the game checks the real metrics.
 
-- **Not recovered yet:** the game says which signal is still unsettled, counts an early call, and the player keeps looking.
+- **Not recovered yet:** the game says which signal is still unsettled, counts an early call, and the player keeps looking. The button then pauses for 15 s, and at most one early call is counted in that time.
 - **Recovered:** the game confirms which signals prove it, and the next incident opens.
 - **Metrics cannot be read:** the game says so and counts nothing.
 
@@ -71,21 +71,98 @@ There is no "a month later". The graphs are continuous, so between incidents a s
 
 ## Stage 8 — End screen
 
-- [ ] What was found and done in each incident, wrong and close reports, early calls, time to recover.
-- [ ] Remaining risks of `n-AAA` (no payment timeout or breaker, immediate client retries) and the provider still being slow.
-- [ ] **Play again**.
+- [x] The saved game keeps when each incident opened.
+- [x] Per incident: cause, reports in order, first-try success, close causes found, action, time to the correct report and to the confirmed recovery, early calls, failed requests while it was open.
+- [x] Remaining risks and rating of the final state (`n-AAA`) from the design, marked as not simulated, and the provider still being slow. No single score.
+- [x] **Review in Grafana** and **Play again**.
 
 **Done when:** finishing shows the result, and a second game starts cleanly.
+**Met on 2026-11-29:** a live game ended with times, early calls and failed requests matching the game as played; the result survived a reload; **Play again** started a clean second game.
 
-## Stage 9 — Finish
+## Stage 9 — dropped on 2026-11-29
 
-- [x] Incident 3 evidence was hard to find: **Slow or failed requests** holds hardly any successful request while most fail. Added **Slow successful requests (over 3 s)** to the shop-api dashboard (2026-11-29); in the stored game it lists exactly the 8 slow checkouts, and the Incident 3 feedback points to it.
-- [ ] Misleading signals: index build progress stays at 98%; unindexed-query logs already appear during Incident 1. Fix or explain (generator and dashboards: agree with Alexandru).
-- [ ] Full live playthrough in a wide and a narrow window.
-- [ ] Blind playthrough by someone who does not know the answers; fix what stops them.
-- [ ] `npm run build`, `npm test`, `npm run obs:smoke`, `npm run sim:smoke`; update `CLAUDE.md` and the READMEs.
+Still open of what it would have covered: the **Guide** and **Help** buttons do nothing; nobody who does not know the answers has played the game; only this computer has run it.
 
-**Done when:** a new player finishes without help.
+# Fixes after the path (agreed 2026-11-30)
+
+The game is not to become harder. **Guide** and **Help** come later; empty panels stay, because feedback uses them to rule out causes; the shop stays imitated.
+
+## Stage A — Small lab and text fixes
+
+- [x] Investigation steps are a plain checklist, with no step stuck highlighted.
+- [x] The end screen says that connections dropped in a crash are not counted as failed requests.
+- [x] Incident 1, **Missing composite index** report: admit the slow queries in the log, and say the database copes with them at this traffic.
+
+**Done when:** tests pass and the screens look right.
+**Met on 2026-11-30.**
+
+## Stage B — Graphs and clues
+
+- [x] Index build progress ends at 100%.
+- [x] The shop-api log panel shows warnings as well as errors; Incident 1's feedback mentions the garbage collection warnings.
+
+**Done when:** tests and smoke checks pass, and both show correctly in Grafana.
+**Met on 2026-11-30:** progress ends at 100%. The warnings were checked in the stored logs of a live game (22 garbage collection warnings, the first about 90 s before the first kill); the panel itself did not screenshot.
+
+## Stage C — Incident 2 evidence
+
+- [x] **Database time by query** panel on the shop-api dashboard.
+- [x] Incident 2's correct and close feedback and its recovery checks point to it.
+- [x] Every changed claim checked on live data, including the drop after the repair.
+
+**Done when:** in a live game the stock lookup clearly stands out during the sale and falls after the index. If it still feels weak, discuss slowing the query itself, which means retuning all three incidents.
+**Met on 2026-11-30:** the lookup took 23 s of database time per second against 1.4 s for all other queries together, and 1.1 s a minute after the recovery. It already stands out in Incident 1 (4.5 s against 0.2 s), which that incident's Missing index feedback covers.
+
+## Stage D — Verify and close
+
+- [x] One full live game covering the changes.
+- [x] Set the project up from a fresh copy, without deleting stored telemetry unless agreed.
+- [x] `npm run build`, `npm test`, `npm run obs:smoke`, `npm run sim:smoke`; docs.
+
+**Met on 2026-11-30.** The fresh copy (own stack, no stored data, existing volumes untouched) installed, built, started and passed both smoke checks; its dev server was not started. On a computer short of free memory, long simulator tests passed their three-minute limit and `sim:smoke` timed out once; all 187 tests then passed with `npx vitest run --maxWorkers=2`, and `sim:smoke` passed on a second run. The slowest test now has a ten-minute limit.
+
+# Fixes after a quick game (agreed 2026-11-30)
+
+A game played by someone who knew the answers showed two faults: 21 early calls on one incident from repeated clicks, and a first incident repaired before any pod had crashed.
+
+## Stage E — Mark as resolved
+
+- [x] After "Not resolved yet" the button pauses for 15 s and counts down.
+- [x] The game counts at most one early call per incident in that time; a call during it still resolves a recovered incident.
+
+**Met on 2026-11-30** in the app: four quick clicks counted as one early call, the button counted down, and a click after the pause counted again.
+
+## Stage F — Incident 1 head start
+
+- [x] The first problem is 6 minutes old when a game starts (was 3): both pods have run out of memory once, and the warnings are in the logs.
+
+**Met on 2026-11-30:** a live game opened with both crashes (56 s and 20 s before the start) and 21 memory warnings behind it.
+
+## Stage G — Verify
+
+- [x] Build, tests and both smoke checks; one full live game.
+
+**Met on 2026-11-30:** build, 189 tests and both smoke checks passed. The first live game was spoiled by the computer sleeping for about 100 minutes during Incident 2; a second, uninterrupted one recovered 100 s, 100 s and 60 s after the repairs, and the stock lookup stood out in Incident 2 as before (23.2 s of database time per second against 1.4). Incident 2 failed 2.5% of its requests, against 1.5% and 2.0% in earlier games; not looked into.
+
+# Lab bar changes (agreed 2026-11-30)
+
+Reporting stays open at any time, and there is no Pause button.
+
+## Stage H — Stage colours
+
+- [x] Investigation orange (as before), Repairing blue, Verifying purple, Resolved green: the dot and the stage button.
+
+## Stage I — "Not resolved yet" popup
+
+- [x] The reasons appear in a popup above **Mark as resolved** (above the whole bar when it is stacked), and the bar keeps its height.
+- [x] It stays until closed (✕ or Escape), the next check or the recovery; **Not resolved yet · Why?** reopens it. It does not time out: the player goes to Grafana to check the reasons.
+- [x] The paused button counts down, with a bar that fills along it.
+
+## Stage J — Verify
+
+- [x] Build and tests; all four stages and the popup at a wide and a narrow window.
+
+**Met on 2026-11-30:** build and 189 tests passed. The stages and the popup were checked in a separate browser tab with stand-in game data, so that a game in progress was left as it was; no new live game was played with these changes.
 
 ## Not in this step
 

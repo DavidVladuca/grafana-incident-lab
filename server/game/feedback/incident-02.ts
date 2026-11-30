@@ -10,6 +10,7 @@ const correct: Authored = {
     {
       title: 'The evidence that proves it',
       items: [
+        { label: 'shop-api → Database time by query', text: 'During the sale the stock lookup on reservations takes many times more database time than all other queries together.' },
         { label: 'PostgreSQL → Sequential vs index scans', text: 'Full reads of reservations rise about fivefold with the sale, and no lookup on that table uses an index.' },
         { label: 'PostgreSQL → Rows scanned per second', text: 'Hundreds of millions of rows are read each second from one table to answer a few hundred lookups.' },
         { label: 'PostgreSQL → PostgreSQL logs', text: 'The slow statements are those lookups, each with a sequential scan in its plan.' },
@@ -40,7 +41,7 @@ const close: Record<string, Authored> = {
       {
         title: 'Check these',
         items: [
-          { label: 'shop-api → Database operation latency p95', text: 'Compare the operations with each other. One takes far longer than the rest.' },
+          { label: 'shop-api → Database time by query', text: 'Compare the queries. One takes far more of the database’s time than all the rest.' },
           { label: 'PostgreSQL → PostgreSQL logs', text: 'Read which statements the database reports as slow, and their plans.' },
         ],
       },
@@ -58,7 +59,7 @@ const close: Record<string, Authored> = {
         title: 'Check these',
         items: [
           { label: 'PostgreSQL → Rows scanned per second', text: 'Compare the tables with the number of requests each one serves.' },
-          { label: 'shop-api → Database operation latency p95', text: 'Find the operation that is much slower than the others.' },
+          { label: 'shop-api → Database time by query', text: 'Find the query that takes most of the database’s time.' },
         ],
       },
     ],

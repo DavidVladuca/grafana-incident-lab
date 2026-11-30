@@ -39,5 +39,6 @@ describe('all 85 design states', () => {
       expect(metric(h.sink, { name: 'v8js.memory.heap.used' }).length, id).toBeGreaterThan(0);
       expect(metric(h.sink, { name: 'postgresql.backends' }).length, id).toBeGreaterThan(0);
     }
-  });
+    // 85 runs one after the other: a loaded or slower machine needs longer than the default three minutes.
+  }, 600_000);
 });

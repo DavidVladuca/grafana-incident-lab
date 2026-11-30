@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stories } from '../../server/game/content.ts';
-import { createGame, GameError } from '../../server/game/engine.ts';
+import { createGame, GAME_RUN, GameError } from '../../server/game/engine.ts';
 import type { Metrics } from '../../server/game/metrics.ts';
 import { readDesign } from '../../server/game/path.ts';
 import { gameHandler } from '../../server/game/plugin.ts';
@@ -19,6 +19,7 @@ import { createApi } from '../../server/sim/api.ts';
 import { MemorySink } from '../../server/sim/emit/types.ts';
 import { Runner } from '../../server/sim/runner.ts';
 import { VirtualClock } from '../../server/sim/util/clock.ts';
+import { EARLY_CALL_PAUSE_SEC } from '../../src/game/session.ts';
 
 const designFile = fileURLToPath(new URL('../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url));
 const design = readDesign(designFile);
@@ -83,6 +84,7 @@ function fakeMetrics() {
     down: false,
     async query(expr) {
       if (fake.down) throw new Error('unreachable');
+      if (expr.includes('increase(')) return expr.includes('error_type') ? 50 : 1000;
       const [, settled, troubled] = answers.find(([part]) => expr.includes(part))!;
       return fake.settled ? settled : troubled;
     },
@@ -142,7 +144,7 @@ describe('path A -> A -> A', () => {
     expect(await engine.view()).toEqual({ game: null });
 
     await engine.start();
-    expect(sim.calls).toEqual([['start', { seed: 42, state: states['n-root'], scenario: 'incident-1', backfillMinutes: 20, leadMinutes: 3 }]]);
+    expect(sim.calls).toEqual([['start', { seed: 42, state: states['n-root'], scenario: 'incident-1', backfillMinutes: 20, leadMinutes: 6 }]]);
 
     for (const [i, { incidentId, from, to, cause }] of WALK.entries()) {
       sim.calls.length = 0;
@@ -327,7 +329,7 @@ describe('keeping the place', () => {
 
   it('starts without a game when the saved one cannot be read', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    for (const broken of ['{ half', '{"version":1,"step":7}', 'null']) {
+    for (const broken of ['{ half', '{"version":1,"step":7}', '{"version":3,"runId":"r","step":1,"phase":"investigating","openedAtMs":[1],"reports":[],"repairs":[],"earlyCalls":[],"resolutions":[]}', 'null']) {
       writeFileSync(saveFile(), broken);
       expect(await newEngine().view(), broken).toEqual({ game: null });
     }
@@ -427,12 +429,122 @@ describe('marking as resolved', () => {
     expect(await newEngine().view()).toEqual(await engine.view());
   });
 
+  it('counts calls repeated within the pause as one early call, and still resolves during it', async () => {
+    const engine = await recovering();
+    const counted = () => fileStore(saveFile()).load()!.earlyCalls.length;
+
+    clock += 30_000;
+    metrics.settled = false;
+    for (let click = 0; click < 5; click++) {
+      expect((await engine.resolve()).unsettled.length).toBeGreaterThan(0);
+      clock += 1_000;
+    }
+    expect(counted()).toBe(1);
+
+    clock += EARLY_CALL_PAUSE_SEC * 1000 - 5_001;
+    await engine.resolve();
+    expect(counted()).toBe(1);
+    clock += 1;
+    await engine.resolve();
+    expect(counted()).toBe(2);
+
+    metrics.settled = true;
+    expect((await engine.resolve()).resolved).toBe(true);
+    expect(counted()).toBe(2);
+  });
+
   it('counts a double click once', async () => {
     const engine = await recovering();
     clock += 30_000;
     const both = await Promise.all([status(() => engine.resolve()), status(() => engine.resolve())]);
     expect(both.sort()).toEqual([200, 409]);
     expect(fileStore(saveFile()).load()!.resolutions).toHaveLength(1);
+  });
+});
+
+describe('the result', () => {
+  /** Plays all three incidents: a wrong, a close and the right report, one early call, then the recovery. */
+  async function playThrough(engine: Engine) {
+    await engine.start();
+    for (const { incidentId, from, cause } of WALK) {
+      clock += 40_000;
+      engine.report(incidentId, 'cache.redis_outage');
+      engine.report(incidentId, 'database.pool_wait');
+      engine.report(incidentId, cause);
+      expect((await game(engine)).debrief).toBeNull();
+      await engine.act(await optionFor(engine, from, 0));
+      await engine.resolve();
+      clock += 75_000;
+      await engine.resolve();
+      await engine.proceed();
+    }
+  }
+
+  it('tells what the player did in each incident, what it cost and what is still at risk', async () => {
+    const engine = newEngine();
+    await playThrough(engine);
+    const { debrief, runId } = await game(engine);
+    expect(debrief).toMatchObject({ runId, finishedAtMs: clock, rating: design.nodes['n-AAA'].assessment!.localTier });
+    expect(debrief!.finishedAtMs - debrief!.startedAtMs).toBe(3 * 115_000);
+    expect(debrief!.incidents).toHaveLength(3);
+    for (const [i, incident] of debrief!.incidents.entries()) {
+      const { cause, from, incidentId } = WALK[i];
+      expect(incident).toMatchObject({
+        title: stories[incidentId].title,
+        cause: design.designMeta.diagnosisDefinitions[cause].label,
+        firstTry: false,
+        closeCauses: [design.designMeta.diagnosisDefinitions['database.pool_wait'].label],
+        action: design.nodes[from].choices[0].title,
+        toDiagnosisSec: 40,
+        toRecoverySec: 75,
+        earlyCalls: 1,
+        requests: { total: 1000, failed: 50 },
+      });
+      expect(incident.reports.map((r) => r.verdict)).toEqual(['wrong', 'close', 'correct']);
+    }
+    // The design's risks, and that its rating leaves out the provider, which stays slow.
+    expect(debrief!.risks).toEqual(design.nodes['n-AAA'].assessment!.recurrenceIssues.map((r) => r.explanation));
+    expect(debrief!.providerStillSlow).toBe(true);
+  });
+
+  it('counts requests from the opening of each incident to its confirmed recovery', async () => {
+    const asked: [string, number | undefined][] = [];
+    const answer = metrics.query;
+    metrics.query = (expr, atMs) => {
+      if (expr.includes('increase(')) asked.push([expr, atMs]);
+      return answer(expr, atMs);
+    };
+    const engine = newEngine();
+    await playThrough(engine);
+    await engine.view();
+    const totals = asked.filter(([expr]) => !expr.includes('error_type'));
+    expect(totals).toHaveLength(3);
+    for (const [expr] of totals) expect(expr).toContain('[115s]');
+    expect(new Set(totals.map(([, at]) => at)).size).toBe(3);
+    // Asked once: a complete result is kept.
+    await engine.view();
+    expect(asked).toHaveLength(6);
+  });
+
+  it('is still told when the metrics are away, and completed once they are back', async () => {
+    const engine = newEngine();
+    await playThrough(engine);
+    const fresh = newEngine();
+    metrics.down = true;
+    const partial = (await game(fresh)).debrief!;
+    expect(partial.incidents.map((i) => i.requests)).toEqual([null, null, null]);
+    expect(partial.incidents[0].toRecoverySec).toBe(75);
+    metrics.down = false;
+    expect((await game(fresh)).debrief!.incidents[0].requests).toEqual({ total: 1000, failed: 50 });
+  });
+
+  it('survives a restart of the server and of the simulation, and goes with a new game', async () => {
+    const engine = newEngine();
+    await playThrough(engine);
+    sim.runId = 'r-someone-else';
+    expect((await game(newEngine())).debrief).toEqual((await game(engine)).debrief);
+    await engine.start();
+    expect(await game(engine)).toMatchObject({ phase: 'investigating', debrief: null });
   });
 });
 
@@ -476,6 +588,24 @@ describe('HTTP routes', () => {
 });
 
 describe('against the generator', () => {
+  it('opens a game after both pods have crashed once, with the memory warnings in the logs', async () => {
+    const now = Date.UTC(2026, 10, 23, 12);
+    // Only the logs are of interest, and a whole run's metrics and traces take much memory.
+    const sink = new (class extends MemorySink {
+      metrics() {}
+      spans() {}
+    })();
+    const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(now), sink });
+    const run = await runner.start({ ...GAME_RUN, state: states['n-root'], scenario: 'incident-1' });
+    runner.stop();
+    expect(run.ok).toBe(true);
+
+    const before = sink.logRecords.filter((l) => l.timeMs < now);
+    const crashes = before.filter((l) => l.resource.service === 'k8s-events' && l.body.includes('OOMKilled'));
+    expect(crashes.length).toBeGreaterThanOrEqual(2);
+    expect(before.filter((l) => l.body.startsWith('GC pressure')).length).toBeGreaterThan(0);
+  });
+
   it('starts a run and plays the path through its control API', async () => {
     const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(Date.UTC(2026, 10, 23, 12)), sink: new MemorySink() });
     const server = createApi(runner);

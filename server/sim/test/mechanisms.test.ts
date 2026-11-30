@@ -133,6 +133,8 @@ describe('infrastructure transitions', () => {
     await h.run(2);
     expect(logsOf(h.sink, 'postgres', 'CREATE INDEX CONCURRENTLY reservations_sku_status_idx completed')).toHaveLength(1);
     expect(h.engine.topology.rt.infra.indexPresent).toBe(true);
+    // The progress gauge ends at done, not at the last value seen while building.
+    expect(metric(h.sink, { name: 'postgresql.index.build.progress' }).at(-1)!.value).toBe(1);
     const t1 = h.now();
     const seqAfter = counterDelta(h.sink, { name: 'postgresql.sequential_scans', attrs: { 'db.collection.name': 'reservations' } }, t1 - 30_000, t1) / 30;
     expect(seqAfter).toBe(0);

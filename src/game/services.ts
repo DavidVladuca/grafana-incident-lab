@@ -53,6 +53,12 @@ export function useGrafanaUrl(): string {
   return `${__GRAFANA_URL__}/d/wg-overview${query}`;
 }
 
+/** The overview dashboard of a finished game: its run, over the time it was played and a few minutes before. */
+export function grafanaRunUrl(runId: string, fromMs: number, toMs: number): string {
+  const before = 5 * 60_000;
+  return `${__GRAFANA_URL__}/d/wg-overview?var-run=${encodeURIComponent(runId)}&from=${fromMs - before}&to=${toMs}`;
+}
+
 /** Polls both services for as long as the calling component is shown. */
 export function useServices(): Services {
   const [services, setServices] = useState<Services>({ grafana: 'connecting', telemetry: 'connecting' });

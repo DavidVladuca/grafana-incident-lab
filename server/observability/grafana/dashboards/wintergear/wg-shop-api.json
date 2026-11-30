@@ -1067,13 +1067,63 @@
       "id": 21
     },
     {
-      "id": 22,
+      "type": "timeseries",
+      "title": "Database time by query",
+      "description": "Seconds the database spends on each query, per second: how often it runs times how long it takes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (db_operation_name, db_collection_name) (rate(db_client_operation_duration_seconds_sum{lab_run_id=\"$run\",job=\"wintergear/shop-api\"}[$__rate_interval]))",
+          "legendFormat": "{{db_operation_name}} {{db_collection_name}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 8,
+        "h": 8
+      },
+      "id": 22
+    },
+    {
+      "id": 23,
       "type": "row",
       "title": "Payments and cache",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 59,
         "w": 24,
         "h": 1
       },
@@ -1121,11 +1171,11 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 60,
         "w": 8,
         "h": 8
       },
-      "id": 23
+      "id": 24
     },
     {
       "type": "timeseries",
@@ -1178,11 +1228,11 @@
       ],
       "gridPos": {
         "x": 8,
-        "y": 52,
+        "y": 60,
         "w": 8,
         "h": 8
       },
-      "id": 24
+      "id": 25
     },
     {
       "type": "timeseries",
@@ -1227,11 +1277,11 @@
       ],
       "gridPos": {
         "x": 16,
-        "y": 52,
+        "y": 60,
         "w": 8,
         "h": 8
       },
-      "id": 25
+      "id": 26
     },
     {
       "type": "timeseries",
@@ -1275,11 +1325,11 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 68,
         "w": 8,
         "h": 8
       },
-      "id": 26
+      "id": 27
     },
     {
       "type": "timeseries",
@@ -1326,20 +1376,20 @@
       ],
       "gridPos": {
         "x": 8,
-        "y": 60,
+        "y": 68,
         "w": 8,
         "h": 8
       },
-      "id": 27
+      "id": 28
     },
     {
-      "id": 28,
+      "id": 29,
       "type": "row",
       "title": "Logs and traces",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 76,
         "w": 24,
         "h": 1
       },
@@ -1347,7 +1397,7 @@
     },
     {
       "type": "logs",
-      "title": "Error logs",
+      "title": "Errors and warnings",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1361,7 +1411,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{service_name=\"shop-api\"} | lab_run_id=\"$run\" | severity_text=\"ERROR\"",
+          "expr": "{service_name=\"shop-api\"} | lab_run_id=\"$run\" | severity_text=~\"WARN|ERROR\"",
           "datasource": {
             "type": "loki",
             "uid": "loki"
@@ -1370,11 +1420,11 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 77,
         "w": 12,
         "h": 10
       },
-      "id": 29
+      "id": 30
     },
     {
       "type": "table",
@@ -1385,7 +1435,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 69,
+        "y": 77,
         "w": 12,
         "h": 10
       },
@@ -1402,7 +1452,7 @@
           "tableType": "traces"
         }
       ],
-      "id": 30
+      "id": 31
     },
     {
       "type": "table",
@@ -1413,7 +1463,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 79,
+        "y": 87,
         "w": 24,
         "h": 10
       },
@@ -1431,7 +1481,7 @@
         }
       ],
       "description": "Requests that took more than 3 seconds and still succeeded; select one to open its trace. Empty while there are none.",
-      "id": 31
+      "id": 32
     }
   ]
 }

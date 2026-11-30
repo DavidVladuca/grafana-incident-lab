@@ -195,6 +195,7 @@ export class Engine {
         if (!infra.indexBuild || infra.indexBuild.endMs !== now + dur) return; // cancelled
         infra.indexBuild = null;
         infra.indexPresent = true;
+        this.indexBuildGauge().set(1);
         this.pgLog(now + dur, 'INFO', `LOG:  duration: ${dur.toFixed(3)} ms  statement: CREATE INDEX CONCURRENTLY reservations_sku_status_idx ON reservations (sku, status)\nLOG:  CREATE INDEX CONCURRENTLY reservations_sku_status_idx completed`);
       });
     } else if (prev.indexPresent && !next.indexPresent) {
@@ -262,6 +263,10 @@ export class Engine {
       infra.cacheSinceMs = null;
       this.redisReg = null;
     }
+  }
+
+  private indexBuildGauge() {
+    return this.pgRegistry.gauge('postgresql.index.build.progress', '1', { 'postgresql.index.name': 'reservations_sku_status_idx' }, 'Progress of CREATE INDEX CONCURRENTLY');
   }
 
   private pgLog(timeMs: number, severity: LogRecord['severity'], body: string): void {
@@ -672,7 +677,7 @@ export class Engine {
     }
     if (infra.indexBuild) {
       const b = infra.indexBuild;
-      reg.gauge('postgresql.index.build.progress', '1', { 'postgresql.index.name': 'reservations_sku_status_idx' }, 'Progress of CREATE INDEX CONCURRENTLY').set(Math.min(1, Math.max(0, (t1 - b.startMs) / (b.endMs - b.startMs))));
+      this.indexBuildGauge().set(Math.min(1, Math.max(0, (t1 - b.startMs) / (b.endMs - b.startMs))));
     }
     const clientCap = Math.max(1, infra.postgresMaxConnections - CAL.pool.reservedConnections);
     const clients = Math.min(clientCap, open);

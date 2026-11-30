@@ -27,12 +27,18 @@ export const PATH: readonly Step[] = [
 ];
 
 export interface Design {
-  designMeta: { diagnosisDefinitions: Record<string, unknown>; states: Record<string, SystemState> };
+  designMeta: { diagnosisDefinitions: Record<string, { label: string }>; states: Record<string, SystemState> };
   nodes: Record<
     string,
     {
       diagnosis: { primaryIds: string[]; presentSecondaryIds?: string[]; triggers?: string[] };
       choices: { title: string; target: string }[];
+      /** On the nodes a game ends at: the reference assessment. */
+      assessment?: {
+        localTier: string;
+        recurrenceIssues: { explanation: string }[];
+        customerImpact: { externalProviderStillDegraded: boolean };
+      };
     }
   >;
 }
