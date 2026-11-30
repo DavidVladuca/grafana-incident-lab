@@ -56,7 +56,8 @@ Two-person team, no PRs. These rules are not optional:
 - `docs/plans/step-1-observability.md` — Docker Compose stack (Grafana, Prometheus, Loki, Tempo, OTel Collector), telemetry conventions, work breakdown.
 - `docs/plans/step-2-synthetic-generator.md` — `telemetry-sim`: SystemState + Scenario → causal model → OTLP metrics, logs and traces; control API; telemetry catalogue; evidence tests.
 - `docs/plans/step-3-lab-front-door.md` — start page, Open Grafana, Report issue.
-- `docs/plans/step-4-playable-lab.md` — the current plan: finish path A → A → A, with the player judging each recovery.
+- `docs/plans/step-4-playable-lab.md` — path A → A → A, with the player judging each recovery (built).
+- `docs/plans/step-5-all-paths.md` — the current plan: prepare for all paths (stages K to P, not started).
 
 ## Conventions
 - Do not copy real brand assets or Grafana's official logo; `LabLogo` is a placeholder mark.
