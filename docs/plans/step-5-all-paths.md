@@ -1,7 +1,7 @@
 # Step 5 — Preparing for all paths
 
 Goal: make the game ready to grow from the one built path (A → A → A, `step-4-playable-lab.md`) to every route in the design, so that adding a branch is mostly writing content.
-Design source: `ARCHITECTURE.md` and `grafana_incident_tree_FINAL_ARCHITECTURE.json`. Plan agreed on 2026-11-30; no stage has started.
+Design source: `ARCHITECTURE.md` and `grafana_incident_tree_FINAL_ARCHITECTURE.json`. Plan agreed on 2026-11-30; Stage K done the same day.
 
 ## Size of the work
 
@@ -55,10 +55,12 @@ The audit comes first because it may change the design or the simulator; verdict
 
 ### Stage K — Audit (Opus)
 
-- [ ] For all 21 situations: check that the design's symptoms and evidence can be seen in Grafana.
-- [ ] For all 84 actions: record what the signals do afterwards, and compare with the design's `immediate` and `later` texts.
+- [x] For all 21 situations: check that the design's symptoms and evidence can be seen in Grafana.
+- [x] For all 84 actions: record what the signals do afterwards, and compare with the design's `immediate` and `later` texts.
 
-Mismatches already seen, to settle here:
+Result: [`docs/audit/stage-k.md`](../audit/stage-k.md) lists 14 mismatches (M1–M14): 6 to fix in the simulator, 8 to change in the design. Window means for Stage L are in `docs/audit/stage-k-measurements.json` (`npm run sim:audit` repeats the run).
+
+Mismatches already seen, to settle here (settled in the report: M1, M3, M2; `n-A` C and the lock wait time are not mismatches):
 
 - `n-AA` B: the design says some valid purchases fail; in the simulator all checkouts fail.
 - `n-A` B: the design expects bursts and stale stock when the cache expires after 5 minutes. Neither is confirmed: the measured windows can miss a burst, and stock freshness was not checked.

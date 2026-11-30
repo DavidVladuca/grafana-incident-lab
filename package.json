@@ -23,6 +23,7 @@
     "sim:scenario": "node server/scripts/sim.mjs scenario",
     "sim:status": "node server/scripts/sim.mjs status",
     "sim:smoke": "node server/scripts/sim-smoke.mjs",
+    "sim:audit": "node server/sim/audit.ts --jobs 7 --summary docs/audit/stage-k-measurements.json",
     "dashboards:build": "node server/scripts/build-player-dashboards.mjs",
     "test": "vitest run"
   },
