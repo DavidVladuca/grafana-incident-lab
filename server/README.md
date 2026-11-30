@@ -69,6 +69,8 @@ npm run sim:state n-AA         # dev helper: load a design node's state and appl
 npm run sim:scenario incident-3
 npm run sim:status             # what the model thinks is happening (pods, heap, pools, queues; for us, not players)
 npm run sim:smoke              # end-to-end check against the running stack
+npm run sim:audit              # Stage K offline audit of every situation and action (over an hour; docs/audit/)
+npm run sim:audit:live -- n-AA # Stage K live check: a second generator on :4410 into the running stack
 npm run sim:down
 ```
 

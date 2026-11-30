@@ -11,7 +11,7 @@ The **Situations** and **Actions** tables below are from the first run. [`stage-
   - **Actions** run the situation for 4 minutes, apply the target node's state, then keep going for 20 minutes.
   - **Incident 3 actions** then run the design's recurrence (both providers slow) for 2 virtual hours, with seed 42 only and one reading every 10 minutes.
   - **The numbers:** window means are in [`stage-k-measurements.json`](stage-k-measurements.json). Windows are minutes after the action: before (−2–0), 0–2, 2–4, 4–7 (the design's 7-minute verification), 8–10 and 10–20; recurrence uses its first and last 30 minutes.
-- **Live, into Grafana's own stores** — for each of the 17 different evidence texts, a second generator (port 4410, so the lab's run was untouched) backfilled 14 minutes, ran the node's state for 10, and sent it through the collector. Then:
+- **Live, into Grafana's own stores** (`npm run sim:audit:live`, `server/scripts/audit-live.mjs`) — for each of the 17 different evidence texts, a second generator (port 4410, so the lab's run was untouched) backfilled 14 minutes, ran the node's state for 10, and sent it through the collector. Then:
   - every Prometheus query on the four player dashboards was evaluated;
   - Loki was searched for the log lines the texts mention;
   - Tempo was searched for the trace shapes.
@@ -84,6 +84,19 @@ New since the first run:
 - **`n-DC` A and D** now show their crash loops as server errors: 13–34% within the verification window, up to 100% in the recurrence (design: Outage).
 
 Everything else is as in the first run, except that crash loops now show as server errors.
+
+### Live check after the fixes
+
+On 2026-12-01, `npm run sim:audit:live` ran ten nodes through the lab's collector into Prometheus, Loki and Tempo: `n-root`, `n-B`, `n-C`, `n-AA`, `n-CA`, `n-CC`, `n-CD`, `n-AD`, and the end nodes `n-AAB` and `n-ADD`.
+
+- **All 73 queries on the player dashboards return without error.** Every empty panel belongs to a feature that is off in that state (Redis, PgBouncer, index build) or to an event that did not happen (no payment time-outs outside `n-AAB`, no pool time-outs in Incident 1).
+- **M5:** in the crash loops (`n-C`, `n-CA`, `n-CC`, `n-CD`), **Errors per second by type** shows `no_ready_pod` at 2,600–4,300/s and the server error share reaches 94–100%. Loki has the ingress line "no ready endpoints for service wintergear/shop-api: answered … request(s) with 503". The ingress counts as its own instance (`ingress`), but no player panel splits requests by instance.
+- **M1:** in `n-AA`, only some payment spans take over 4 s, and checkouts with a payment inside the transaction are in Tempo. After `n-AAB`: `payment_timeout` at 15/s, about 1,000 payment time-out log lines, and no circuit breaker line (the breaker stays closed).
+- **M7:** `n-B` shows 8% server errors, 175 pool time-outs/s and the legacy `SELECT inventory` spans.
+- **M9:** after `n-ADD` (backoff), requests fall from 2,680/s to 2,250/s and the 429 share from 5.8% to 3.7%.
+- **Branch C:** the convoy evidence is there, but only before the crash loop. In `n-CA`, 17 payment spans over 4 s inside a transaction fall in the first 4 minutes of the 5× peak and none come after; then the ingress answers everything with 503. A player must look back to the start of the incident. This is part of the branch C question in the plan.
+- **Tempo search needs a large limit** to reach the earliest minutes of a run: with the default limit of 20–50 traces, a search can stop before it gets there.
+- During a crash loop the ingress answers at once, so latency panels drop to almost 0.
 
 **A tier is not what the player sees.** Degraded endings now range from 5% to 91% of checkouts failing. The visible verdict comes from Stage L's readings; the tier only ranks the faults that remain.
 
