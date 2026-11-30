@@ -89,13 +89,15 @@ function convoy(h: Harness): void {
   expect(lock).toBeGreaterThan(0);
 }
 
-function availabilitySeqScansShortNextToPayment(h: Harness): void {
-  const scans = histMean(h, 'db.client.operation.duration', { 'db.collection.name': 'reservations' });
+/** `sec`: how far back to look (longer where a crash loop leaves the last minute without traffic). */
+function availabilitySeqScansShortNextToPayment(h: Harness, sec = 60): void {
+  const scans = histMean(h, 'db.client.operation.duration', { 'db.collection.name': 'reservations' }, sec);
   expect(scans).toBeGreaterThan(T.seqScanMeanSec[0]);
   expect(scans).toBeLessThan(T.seqScanMeanSec[1]);
-  expect(rate(h, 'postgresql.sequential_scans', { 'db.collection.name': 'reservations' })).toBeGreaterThan(0);
-  const pay = histDelta(h.sink, { name: 'http.client.request.duration' }, ...win(h, 120));
-  expect(quantile(pay, 0.5)).toBeGreaterThan(scans * 10);
+  expect(rate(h, 'postgresql.sequential_scans', { 'db.collection.name': 'reservations' }, sec)).toBeGreaterThan(0);
+  // The slow quarter of payment calls (4-6 s) dwarfs the scans.
+  const pay = histDelta(h.sink, { name: 'http.client.request.duration' }, ...win(h, Math.max(120, sec)));
+  expect(quantile(pay, 0.9)).toBeGreaterThan(scans * 10);
 }
 
 function cacheBursts(h: Harness): void {
@@ -132,6 +134,23 @@ function leakStillTrendsButRestartsLater(h: Harness): void {
   const oom = firstOomSec(h.sink, h.engine.startMs);
   // The convoy forms within seconds; the restarts come much later (or not yet).
   if (oom !== null) expect(oom).toBeGreaterThan(INCIDENT3_AT_SEC + T.convoyOnsetSec * 2);
+}
+
+/**
+ * Four leaking 512 MiB replicas at 5x (branch C): pods are OOM-killed every few minutes and restarts cascade into
+ * stretches with no ready pod, where the ingress answers 503. When pods are up, checkouts still wait on the slow
+ * payment inside the transaction.
+ */
+function crashLoopWithConvoy(h: Harness): void {
+  expect(logsOf(h.sink, 'k8s-events', 'OOMKilled').length).toBeGreaterThanOrEqual(4);
+  const noPod = histDelta(h.sink, { name: 'http.server.request.duration', attrs: { 'error.type': 'no_ready_pod' } }, h.engine.startMs, h.now()).count;
+  expect(noPod).toBeGreaterThan(0);
+  expect(logsOf(h.sink, 'shop-api', 'no ready endpoints for service wintergear/shop-api').length).toBeGreaterThan(0);
+  const slowInTx = spansOf(h.sink).filter((s) => s.name === 'POST' && s.kind === 'client' && (s.endMs - s.startMs) / 1000 >= T.providerTailSec[0] * 0.97);
+  expect(slowInTx.some((p) => spansOf(h.sink).some((b) => b.traceId === p.traceId && b.name === 'BEGIN' && b.endMs <= p.startMs + 1e-3))).toBe(true);
+  const idle = metric(h.sink, { name: 'postgresql.activity.count', attrs: { 'postgresql.state': 'idle_in_transaction' } }).map((p) => p.value!);
+  expect(Math.max(...idle)).toBeGreaterThan(T.idleInTxMin);
+  expect(logsOf(h.sink, 'shop-api', 'Timed out acquiring connection from pool').length).toBeGreaterThan(0);
 }
 
 function repeatedShortAvailabilitySpans(h: Harness): void {
@@ -272,9 +291,9 @@ const CHECKS: Record<string, { minutes: number; check: (h: Harness, evidence: st
   'n-AD': { minutes: 5, check: (h) => (convoy(h), availabilitySeqScansShortNextToPayment(h), rateLimitedWithImmediateRetries(h)) },
   'n-BB': { minutes: 5, check: (h) => (convoy(h), repeatedShortAvailabilitySpans(h), cacheBursts(h)) },
   'n-BC': { minutes: 5, check: (h) => (convoy(h), repeatedShortAvailabilitySpans(h)) },
-  'n-CA': { minutes: 5, check: (h) => (convoy(h), leakStillTrendsButRestartsLater(h), availabilitySeqScansShortNextToPayment(h)) },
+  'n-CA': { minutes: 5, check: (h) => (crashLoopWithConvoy(h), availabilitySeqScansShortNextToPayment(h, 240)) },
   'n-CB': { minutes: 5, check: (h) => (convoy(h), availabilitySeqScansShortNextToPayment(h)) },
-  'n-CD': { minutes: 5, check: (h) => (convoy(h), leakStillTrendsButRestartsLater(h), connectionCeiling(h), availabilitySeqScansShortNextToPayment(h), rateLimitedWithImmediateRetries(h)) },
+  'n-CD': { minutes: 5, check: (h) => (crashLoopWithConvoy(h), connectionCeiling(h), availabilitySeqScansShortNextToPayment(h), rateLimitedWithImmediateRetries(h)) },
   'n-DB': { minutes: 5, check: (h) => (convoy(h), leakStillTrendsButRestartsLater(h), connectionCeiling(h), availabilitySeqScansShortNextToPayment(h)) },
   'n-DC': { minutes: 5, check: (h) => (convoy(h), leakStillTrendsButRestartsLater(h)) },
   'n-DD': {

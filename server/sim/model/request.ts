@@ -325,7 +325,8 @@ export function simulateRequest(c: Conditions, pc: PodCond, route: RouteId, star
     }
     const p = CAL.payment.provider;
     const cond = c.provider.cond;
-    const lat = cond.tailLatencyMs ? rng.range(cond.tailLatencyMs[0], cond.tailLatencyMs[1]) : Math.min(p.maxMs, Math.max(p.minMs, rng.lognormal(p.medianMs, p.sigma)));
+    const slow = cond.tailLatencyMs !== null && rng.chance(cond.slowFraction);
+    const lat = slow ? rng.range(cond.tailLatencyMs![0], cond.tailLatencyMs![1]) : Math.min(p.maxMs, Math.max(p.minMs, rng.lognormal(p.medianMs, p.sigma)));
     let d = lat;
     let outcome: PaymentOutcome = 'authorized';
     let httpStatus = 200;

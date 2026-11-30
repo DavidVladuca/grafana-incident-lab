@@ -29,7 +29,8 @@ export const THRESHOLDS = {
   queriesPerRequestMin: 5,
   invIndexScansPerSecMin: 1000,
   /** Individually fast spans. */
-  shortSpanMs: 25,
+  // Each legacy lookup waits for a busy database at 5x, but stays tens of ms: small next to a 2 s checkout.
+  shortSpanMs: 50,
   /** Idle-in-transaction sessions at the climb. */
   idleInTxMin: 15,
   /** The provider tail of incident 3, seconds (with a few percent of slack). */

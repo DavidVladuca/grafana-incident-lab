@@ -134,7 +134,7 @@ const incident03: Story = {
   recovery: {
     summary: 'Watch the change in Grafana. Not everything may return to normal: judge what your change can fix.',
     checks: [
-      { label: 'WinterGear overview → Server error share', text: 'It falls from most requests to a fraction of a percent.' },
+      { label: 'WinterGear overview → Server error share', text: 'It falls from about half of all requests to a fraction of a percent.' },
       { label: 'PostgreSQL → Sessions by state', text: 'Sessions waiting inside a transaction drop to none.' },
       { label: 'shop-api → Payment call latency', text: 'It stays high. The provider is still slow, so paying still takes several seconds.' },
     ],

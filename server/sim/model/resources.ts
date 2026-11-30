@@ -75,21 +75,25 @@ export const PROVIDER_ADDRESS: Record<PaymentProviderId, string> = {
 export function paymentStats(cond: ProviderCondition, guarded: boolean, breaker: 0 | 1 | 2, probeFrac: number): { meanMs: number; failProb: number; skipProb: number } {
   const p = CAL.payment.provider;
   const T = CAL.payment.guardTimeoutMs;
-  let mean: number;
+  // Normal calls stay well under the guard's timeout; only the slow share can time out.
+  let mean = Math.min(p.medianMs * Math.exp((p.sigma * p.sigma) / 2), p.maxMs);
   let timeoutProb = 0;
-  if (cond.tailLatencyMs) {
+  if (cond.tailLatencyMs && cond.slowFraction > 0) {
     const [a, b] = cond.tailLatencyMs;
-    if (!guarded || b <= T) mean = (a + b) / 2;
+    let slowMean: number;
+    let slowTimeout = 0;
+    if (!guarded || b <= T) slowMean = (a + b) / 2;
     else if (a >= T) {
-      mean = T;
-      timeoutProb = 1;
+      slowMean = T;
+      slowTimeout = 1;
     } else {
       const pOver = (b - T) / (b - a);
-      mean = (1 - pOver) * ((a + T) / 2) + pOver * T;
-      timeoutProb = pOver;
+      slowMean = (1 - pOver) * ((a + T) / 2) + pOver * T;
+      slowTimeout = pOver;
     }
-  } else {
-    mean = Math.min(p.medianMs * Math.exp((p.sigma * p.sigma) / 2), p.maxMs);
+    const f = cond.slowFraction;
+    mean = f * slowMean + (1 - f) * mean;
+    timeoutProb = f * slowTimeout;
   }
   const err = Math.min(1, cond.errorRate + p.baseErrorRate);
   mean = (1 - err) * mean + err * mean * p.errorLatencyFactor;

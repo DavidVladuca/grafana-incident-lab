@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { INITIAL_STATE, type SystemState } from '../../../src/sim/contract.ts';
+import { INITIAL_STATE, presetScenario, type Scenario, type SystemState } from '../../../src/sim/contract.ts';
 import { counterDelta, histDelta, lastValues, logsOf, makeHarness, metric, spansOf } from './helpers.ts';
 
 const SAFE: SystemState = { ...INITIAL_STATE, release: 'new-safe', memoryLeak: false, indexPresent: true };
 const sec = (h: { now(): number }, back: number) => h.now() - back * 1000;
+/** Incident 3 with every primary call slow: isolates a mechanism from the design's mix of slow and normal calls. */
+const ALL_SLOW: Scenario = (() => {
+  const s = presetScenario('incident-3')!;
+  s.providers.primary.slowFraction = 1;
+  return s;
+})();
 
 describe('cache and stampede', () => {
   it('hit ratio is high between expiries and collapses at the synchronised expiry', async () => {
@@ -182,8 +188,18 @@ describe('payment mechanisms (incident 3)', () => {
     expect(poolWait(short)).toBeLessThan(5);
   });
 
-  it('timeout+breaker caps payment spans at 2 s and the breaker opens, fails fast and probes', async () => {
+  it('with a quarter of provider calls slow (the design), the breaker stays closed and some checkouts fail', async () => {
     const h = makeHarness({ state: { ...SAFE, paymentGuard: 'timeout+breaker' }, scenario: 'incident-3' });
+    await h.run(5);
+    expect(Math.max(...metric(h.sink, { name: 'shop.payment.circuit_breaker.state' }).map((p) => p.value!))).toBeLessThan(2);
+    const checkouts = histDelta(h.sink, { name: 'http.server.request.duration', attrs: { 'http.route': '/api/checkout' } }, sec(h, 120), h.now());
+    const timedOut = histDelta(h.sink, { name: 'http.server.request.duration', attrs: { 'http.route': '/api/checkout', 'error.type': 'payment_timeout' } }, sec(h, 120), h.now());
+    expect(timedOut.count / checkouts.count).toBeGreaterThan(0.04);
+    expect(timedOut.count / checkouts.count).toBeLessThan(0.45);
+  });
+
+  it('timeout+breaker caps payment spans at 2 s and the breaker opens, fails fast and probes', async () => {
+    const h = makeHarness({ state: { ...SAFE, paymentGuard: 'timeout+breaker' }, scenario: ALL_SLOW });
     await h.run(5);
     const posts = spansOf(h.sink, 'POST').filter((s) => s.kind === 'client');
     expect(posts.length).toBeGreaterThan(2);
@@ -214,7 +230,7 @@ describe('payment mechanisms (incident 3)', () => {
 
   it('a longer SQL timeout lets blocked statements hold connections longer', async () => {
     const run = async (sqlTimeoutSec: number) => {
-      const h = makeHarness({ state: { ...SAFE, sqlTimeoutSec }, scenario: 'incident-3' });
+      const h = makeHarness({ state: { ...SAFE, sqlTimeoutSec }, scenario: ALL_SLOW });
       await h.run(5);
       const lock = histDelta(h.sink, { name: 'postgresql.lock.wait_time' }, 0, h.now());
       return { timeouts: counterDelta(h.sink, { name: 'postgresql.statement.timeouts' }, 0, h.now()), lockMean: lock.sum / Math.max(1, lock.count) };

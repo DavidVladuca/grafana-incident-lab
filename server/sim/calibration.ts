@@ -100,6 +100,8 @@ export const CAL = {
     immediateDelayMs: [50, 400] as [number, number],
     /** With back-off: base delay doubles per attempt, with jitter. */
     backoffBaseMs: 1500,
+    /** With back-off, the share of failed requests retried: a client that waits seconds often gives up instead. */
+    backoffRetryProbability: 0.3,
   },
 
   // -------------------------------------------------------------- postgres
@@ -118,7 +120,9 @@ export const CAL = {
       productsSelect: 0.9,
       seqScanReservations: 9,
       indexScanReservations: 1.3,
-      inventorySelect: 1.2,
+      // The legacy release sends each lookup as a fresh, unprepared statement: parse and plan dominate. At 5x the N+1
+      // keeps the 16 cores near full and checkouts queue (the design: capacity under the peak); the large tier has room.
+      inventorySelect: 2.6,
       inventoryBatchSelect: 2.4,
       cartInsert: 1.1,
       updateInventory: 1.6,

@@ -1,6 +1,8 @@
 # Stage K — Audit of the design against the simulator
 
-Done on 2026-11-30 for `docs/plans/step-5-all-paths.md`. Nothing in the simulator, the design or the game was changed; this report only says what should change, and where.
+Done on 2026-11-30 for `docs/plans/step-5-all-paths.md`. The first run changed nothing and only said what should change, and where. The same day, the fixes and design changes were made and the audit was run again: see [After the fixes](#after-the-fixes).
+
+The **Situations** and **Actions** tables below are from the first run. [`stage-k-measurements.json`](stage-k-measurements.json) now holds the second run.
 
 ## How it was measured
 
@@ -20,7 +22,7 @@ Done on 2026-11-30 for `docs/plans/step-5-all-paths.md`. Nothing in the simulato
 
 ## Mismatches
 
-Each mismatch has one recommendation. The design (`grafana_incident_tree_FINAL_ARCHITECTURE.json`) and `src/sim/contract.ts` are shared contracts: tell Alexandru before changing them.
+Each mismatch has one recommendation. What was done is in [After the fixes](#after-the-fixes).
 
 | # | Mismatch | Where | Recommendation | Why |
 |---|---|---|---|---|
@@ -47,6 +49,43 @@ Each mismatch has one recommendation. The design (`grafana_incident_tree_FINAL_A
 4. **8% against 5% provider errors** → M2, change the design.
 5. **Lock waits per SKU** → M4, change the design.
 6. **Lock wait time in `n-AA`** → no mismatch. The **Lock waits** panel shows only 0–2 sessions waiting at a time, because most requests fail at the pool first. **Lock wait time p95** shows 2.4 s in every Incident 3 situation, and Loki has "still waiting for ShareLock" lines (about 290 in 10 minutes). Point texts at the p95 panel.
+
+## After the fixes
+
+Second run on 2026-11-30, with the same method and seeds, after the changes below. All 190 tests pass (`npx vitest run`), including the evidence tests for every Incident 2 and 3 situation.
+
+### What was done
+
+| # | Done | Re-measured |
+|---|---|---|
+| M1 | **Simulator:** a quarter of primary payment calls are slow (`slowFraction` in `ProviderCondition`, `src/sim/contract.ts`; the recurrence secondary too) | The convoy still forms: 87% of checkouts fail in `n-AA`. After B, 77% fail (pool time-outs 68%, payment time-outs 8%) instead of 100%, and the breaker stays closed |
+| M2 | **Design:** the provider returns 5% server errors | — |
+| M3 | **Design:** revision note only. Stale stock stays a hidden cost | — |
+| M4 | **Design:** "on the inventory table" instead of "per SKU" | — |
+| M5 | **Simulator:** a request that finds no ready pod gets a 503 from the ingress (`error.type` `no_ready_pod`, with a log line), and clients retry it like any failure | A crash loop now reads as up to 100% server errors. `n-root` stays at 0.01%, because its two pods crash at different times |
+| M6 | **Design:** the `n-C` A/C/D texts and the `n-CA`/`n-CC`/`n-CD` evidence say the leaking replicas crash every few minutes | After A, B or D in `n-CA`, `n-CC` or `n-CD`: 94–100% server errors |
+| M7 | **Simulator:** each legacy lookup costs more database CPU (`inventorySelect` 2.6) | `n-B`: DB CPU 91%, 7–9% of checkouts fail (pool time-outs), checkout p95 2.4 s, close to `n-A` |
+| M8 | **Design instead of the simulator:** with 15 checkouts/s, `n-A` became healthy. The design now states the simulator's 20/100 checkouts per second (`simulatorCheckoutRps`), and that the limit rejects about half of peak checkouts, more once clients retry the 429s | `n-A` D: 68% of checkout requests get a 429, 5% of all requests |
+| M9 | **Simulator:** with backoff, a client retries 30% of failed requests instead of 70% (`backoffRetryProbability`) | `n-AD` D: checkout requests fall from 197/s to 134/s |
+| M10 | **Design:** idempotency keys protect later retries; nothing changes on the dashboards yet | — |
+| M11 | **Design:** `n-DDA` lists only the scheduled restarts under verification; the leak and the missing index stay in the recurrence list. Tier Outage → **Degraded** | `n-DD` A: 0.3% server errors, no OOM in 20 minutes |
+| M12 | **Design note, no change:** the leak counts every request, retries included. In the Incident 3 convoy (about 25% more requests) 2 GiB replicas run out of memory about every 270 s instead of the design's 347 s. In Incident 2 (`n-D`) the first OOM comes at 6 minutes, as the design says | `n-DB` A and B: the four 2 GiB replicas, started together, run out of memory together inside the verification window. The leak is now in their verification list (major); tiers unchanged |
+| M13 | **Design:** `n-ACA`, `n-CBA` (and `n-DAA`, merged into it) list nothing under verification; the database faults stay in the recurrence list. Tier Degraded → **Stable with debt** | 0.3% server errors; 5% of checkouts fail, the provider's own errors |
+| M14 | **Design:** `n-B` C mentions the two-minute switchover | — |
+
+All 64 end-node tiers follow the design's `localTierRule` again (checked by script). `ARCHITECTURE.md` follows the design JSON.
+
+### What the second run showed
+
+New since the first run:
+
+- **`n-BD` A is no longer healthy.** With M7, the legacy N+1 uses nearly all database capacity at the peak. With the 15 s statement timeout and immediate retries, the backlog the convoy leaves behind never drains: 48% server errors, 90% of checkouts time out waiting for a connection, while the database sits at 54% CPU. The design keeps the tier (Degraded: the N+1 is major); the explanation now says what is visible.
+- **Action B on all 16 situations: 73–88% of checkouts fail**, against 76–95% for the convoy endings tiered Outage. A 2 s cap halves how long a payment holds its locks, but the pool still cannot keep up at the peak. The design's B texts now say so; the tier stays Degraded, because the remaining fault is the bounded convoy. Payments awaiting reconciliation now climb after B (about 2,900 after 7 minutes in `n-AA`), as the design's "later" text says.
+- **`n-DC` A and D** now show their crash loops as server errors: 13–34% within the verification window, up to 100% in the recurrence (design: Outage).
+
+Everything else is as in the first run, except that crash loops now show as server errors.
+
+**A tier is not what the player sees.** Degraded endings now range from 5% to 91% of checkouts failing. The visible verdict comes from Stage L's readings; the tier only ranks the faults that remain.
 
 ## Situations
 
@@ -182,11 +221,11 @@ The same actions behave the same way across the situations, so they are grouped.
 
 ## Notes for Stage L (health snapshot)
 
-- **No traffic is not health.** Until M5 is fixed, a crash loop shows 0% errors. The snapshot must also read **Pods desired vs available** and requests per second.
-- **Read checkouts on their own.** Breaker-open failures are 100% of checkouts but only about 10% of all requests.
+- **No traffic is not health.** Since M5, a request that finds no ready pod counts as a 503; the snapshot should still read **Pods desired vs available**, which says why.
+- **Read checkouts on their own.** After B in `n-AB`, 77% of checkouts fail but only 18% of all requests; after Incident 2 D, 68% of checkout requests get a 429 but only 5% of all requests.
 - **Leave 402 declines out**, and allow for the provider's own failures: about 5% of checkouts after A.
-- **Orders per second separates a working checkout from a busy one**, because retries inflate checkout requests. In the convoy, 206 checkout requests/s carry 6.6 orders/s; after A, 105 requests/s carry 98 orders/s.
-- **The 0–2-minute window is messy everywhere** (the rollout and the backlog draining). Most actions settle by 4 minutes. The exceptions are the crash loops (M6) and the leak cases that worsen later (`n-root` C, `n-D` B, `n-DB`, `n-DC`).
+- **Orders per second separates a working checkout from a busy one**, because retries inflate checkout requests. In the `n-AA` convoy, 201 checkout requests/s carry 26 authorized payments/s; after A, 106 requests/s carry 99.
+- **The 0–2-minute window is messy everywhere** (the rollout and the backlog draining). Most actions settle by 4 minutes. The exceptions are the crash loops (M6), the leak cases that worsen later (`n-root` C, `n-D` B, `n-DB`, `n-DC`), and `n-BD` A, which never recovers.
 
 ## Limits
 

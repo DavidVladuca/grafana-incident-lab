@@ -133,17 +133,19 @@ describe('simulateRequest', () => {
   it('with the guard, no payment call exceeds 2 s; an open breaker fails fast with no HTTP span', async () => {
     const { c, pc } = await conditionsFor({ ...LEGACY, paymentGuard: 'timeout+breaker' }, 'incident-3');
     const open0 = { ...pc, pool: { ...pc.pool, abandon: 0, reject: 0, detMs: 0, stochMs: 0 }, breaker: { state: 0 as const, probeFrac: 1 } }; // reach the provider even though the pool is jammed in this scenario
-    const slow = draw(c, open0, 'checkout', 100).filter((r) => r.payment);
-    expect(slow.length).toBeGreaterThan(50);
-    for (const r of slow) {
-      expect(r.payment!.ms).toBeLessThanOrEqual(2000 + 1e-6);
-      expect(r.payment!.outcome === 'timeout' || r.payment!.outcome === 'failed').toBe(true);
-    }
+    const calls = draw(c, open0, 'checkout', 200).filter((r) => r.payment);
+    expect(calls.length).toBeGreaterThan(100);
+    for (const r of calls) expect(r.payment!.ms).toBeLessThanOrEqual(2000 + 1e-6);
+    // A quarter of the calls are slow (4-6 s): each of them is cut at 2 s.
+    const cut = calls.filter((r) => r.payment!.outcome === 'timeout');
+    expect(cut.length).toBeGreaterThan(calls.length * 0.15);
+    expect(cut.length).toBeLessThan(calls.length * 0.35);
+    for (const r of cut) expect(r.payment!.ms).toBeCloseTo(2000, 3);
     const open = draw(c, { ...open0, breaker: { state: 2, probeFrac: 0 } }, 'checkout', 50).filter((r) => r.status !== 503 || r.errorType === 'circuit_open');
     for (const r of open.filter((x) => x.errorType === 'circuit_open')) {
       expect(r.payment).toBeUndefined();
       expect(r.phases.some((p) => p.k === 'payment' && p.ev === 'circuit_open')).toBe(true);
-      expect(r.endMs - r.startMs).toBeLessThan(200);
+      expect(r.phases.find((p) => p.k === 'payment')!.d).toBeLessThan(1); // no wait for the provider
     }
   });
 });

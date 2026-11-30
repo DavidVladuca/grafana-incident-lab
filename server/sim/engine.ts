@@ -9,13 +9,13 @@ import { CAL, MIB } from './calibration.ts';
 import { buildPgEventLogs, buildRequestLogs, POSTGRES_SOURCE } from './emit/logs.ts';
 import { PGBOUNCER_SOURCE, recordPgBouncer, recordRedis, REDIS_SOURCE, pgbouncerLog, redisLog } from './emit/sidecars.ts';
 import { deploymentMetrics, recordPodMetrics } from './emit/podMetrics.ts';
-import { recordAborted, recordPgRequest, recordPodRequest, phaseAt, DB_NAMESPACE } from './emit/requestMetrics.ts';
+import { HTTP_BOUNDS, recordAborted, recordPgRequest, recordPodRequest, phaseAt, DB_NAMESPACE } from './emit/requestMetrics.ts';
 import { MetricRegistry } from './emit/registry.ts';
 import { buildTrace } from './emit/traces.ts';
 import type { LogRecord, ResourceDesc, Sink, SpanRecord } from './emit/types.ts';
 import { stepMemory } from './model/memory.ts';
 import { cacheHit as cacheHitAt, expiryTimes, keyFill } from './model/cache.ts';
-import { abortRec, failRecDbLost, rateLimitedRec, simulateRequest, type Rec } from './model/request.ts';
+import { abortRec, failRecDbLost, rateLimitedRec, ROUTE_PATH, simulateRequest, type Rec } from './model/request.ts';
 import { PROVIDER_ADDRESS, solve, type Conditions, type PodCond } from './model/resources.ts';
 import type { Pod, Transition } from './model/runtime.ts';
 import { Timeline, Topology, type K8sEvent } from './model/topology.ts';
@@ -34,6 +34,8 @@ export interface EngineOptions {
 }
 
 const EVENT_SOURCE: ResourceDesc = { service: 'k8s-events', version: '1.31.4', instance: 'event-exporter-0' };
+/** The ingress in front of shop-api. Same service, so its 503s count with the shop's requests; no container metrics, so it is not a pod on any panel. */
+const EDGE_SOURCE: ResourceDesc = { service: 'shop-api', version: 'ingress', instance: 'ingress', extra: { 'k8s.namespace.name': 'wintergear', 'k8s.ingress.name': 'shop-api' } };
 
 interface Arrival {
   route: RouteId;
@@ -78,6 +80,9 @@ export class Engine {
   private pgbReg: MetricRegistry | null = null;
   private cacheTick = { hits: 0, misses: 0 };
   private rngInfra: Rng;
+  /** Requests that find no ready pod: the Kubernetes Service has no endpoints, so the ingress answers 503. */
+  private rngEdge: Rng;
+  private edgeReg: MetricRegistry;
   private nextPgbStats = 0;
   private seq = 0;
   private errorTraceBudget = CAL.sampling.errorTraceCapPerTick;
@@ -107,6 +112,8 @@ export class Engine {
     this.traceIds = new IdGen(root.fork(`trace-ids/${this.runId}`));
     this.pgRegistry = new MetricRegistry(POSTGRES_SOURCE, opts.startMs);
     this.rngInfra = root.fork('infra');
+    this.rngEdge = root.fork('edge');
+    this.edgeReg = new MetricRegistry(EDGE_SOURCE, opts.startMs);
     if (opts.state.cache === 'naive-5min') this.redisReg = new MetricRegistry(REDIS_SOURCE, opts.startMs - 3_600_000);
     if (opts.state.pgBouncer) this.pgbReg = new MetricRegistry(PGBOUNCER_SOURCE, opts.startMs - 3_600_000);
     this.nextPgbStats = opts.startMs + CAL.pgbouncer.statsLogSec * 1000;
@@ -334,6 +341,19 @@ export class Engine {
       return serving[serving.length - 1]!;
     };
 
+    // Time in this tick when at least one pod could take traffic; the rest of the tick has no endpoint.
+    let coveredMs = 0;
+    let open: { a: number; b: number } | null = null;
+    for (const w of [...win.values()].sort((x, y) => x.a - y.a)) {
+      if (open && w.a <= open.b) open.b = Math.max(open.b, w.b);
+      else {
+        if (open) coveredMs += open.b - open.a;
+        open = { ...w };
+      }
+    }
+    if (open) coveredMs += open.b - open.a;
+    const edge: { route: RouteId; atMs: number; attempt: number }[] = [];
+
     // ---- arrivals: new traffic, then retries that fall due
     const rates = this.traffic.rates((t0 - this.startMs) / 1000, this.scenario);
     this.lastRates = { total: ROUTES.reduce((s, r) => s + rates[r], 0) };
@@ -341,9 +361,17 @@ export class Engine {
     this.retryQueue.sort((x, y) => x.dueMs - y.dueMs);
     const due: Retry[] = [];
     while (this.retryQueue.length && this.retryQueue[0]!.dueMs < t1) due.push(this.retryQueue.shift()!);
+    const uncoveredSec = Math.max(0, dtMs - coveredMs) / 1000;
+    if (uncoveredSec > 1e-6) {
+      for (const route of ROUTES) {
+        const n = this.rngEdge.poisson(rates[route] * uncoveredSec);
+        for (let i = 0; i < n; i++) edge.push({ route, atMs: this.rngEdge.range(t0, t1), attempt: 1 });
+      }
+    }
+    if (!serving.length) for (const r of due) edge.push({ route: r.route, atMs: Math.max(t0, r.dueMs), attempt: r.attempt });
     if (serving.length) {
       for (const route of ROUTES) {
-        const n = this.rngArrive.poisson(rates[route] * dtSec);
+        const n = this.rngArrive.poisson(rates[route] * (coveredMs / 1000));
         for (let i = 0; i < n; i++) {
           const pod = pickPod();
           const w = win.get(pod)!;
@@ -414,7 +442,10 @@ export class Engine {
     }
     for (const a of rehome) {
       const others = serving.filter((p) => p.endMs === undefined && win.get(p) && win.get(p)!.b > a.startMs);
-      if (!others.length) continue;
+      if (!others.length) {
+        edge.push({ route: a.route, atMs: a.startMs, attempt: a.attempt });
+        continue;
+      }
       const pod = others[Math.floor(this.rngArrive.float() * others.length)]!;
       a.pod = pod;
       a.startMs = Math.max(a.startMs, win.get(pod)!.a);
@@ -509,6 +540,7 @@ export class Engine {
       this.sink.metrics(p.registry.collect(t1));
     }
 
+    this.recordEdge(edge, t1);
     this.recordPostgres(t1, snap, conds);
     this.recordSidecars(t0, t1, snap, conds, pods);
     const available = this.topology.alive().filter((p) => p.phase === 'ready').length;
@@ -523,6 +555,34 @@ export class Engine {
       this.sink.logs(this.logs);
       this.logs = [];
     }
+  }
+
+  /** 503s from the ingress while no pod is ready: counted with the shop's requests, retried by clients like any failure. */
+  private recordEdge(edge: { route: RouteId; atMs: number; attempt: number }[], t1: number): void {
+    if (edge.length) {
+      const r = CAL.retries;
+      for (const e of edge) {
+        const { method, route } = ROUTE_PATH[e.route];
+        const durS = this.rngEdge.range(0.0005, 0.003);
+        this.edgeReg
+          .histogram('http.server.request.duration', 's', HTTP_BOUNDS, { 'http.request.method': method, 'http.route': route, 'http.response.status_code': 503, 'error.type': 'no_ready_pod' }, 'Duration of HTTP server requests')
+          .record(durS);
+        this.stats.requests++;
+        if (e.attempt < r.maxAttempts && this.rngEdge.chance(this.state.clientBackoff ? r.backoffRetryProbability : r.retryProbability)) {
+          const delay = this.state.clientBackoff ? r.backoffBaseMs * Math.pow(2, e.attempt - 1) * this.rngEdge.range(0.5, 1.5) : this.rngEdge.range(r.immediateDelayMs[0], r.immediateDelayMs[1]);
+          this.retryQueue.push({ dueMs: e.atMs + durS * 1000 + delay, route: e.route, attempt: e.attempt + 1, ambiguous: false });
+          this.stats.retries++;
+        }
+      }
+      this.logs.push({
+        resource: EDGE_SOURCE,
+        timeMs: t1,
+        severity: 'ERROR',
+        body: `no ready endpoints for service wintergear/shop-api: answered ${edge.length} request(s) with 503 in the last ${CAL.tickSec} s`,
+        attrs: { 'http.response.status_code': 503, 'error.type': 'no_ready_pod' },
+      });
+    }
+    this.sink.metrics(this.edgeReg.collect(t1));
   }
 
   // ---------------------------------------------------------- ingestion
@@ -581,7 +641,8 @@ export class Engine {
 
     // Client retries.
     let retried = false;
-    if (failed && rec.retryable && rec.attempt < CAL.retries.maxAttempts && this.rngSample.chance(CAL.retries.retryProbability)) {
+    const retryP = pod.config.clientBackoff ? CAL.retries.backoffRetryProbability : CAL.retries.retryProbability;
+    if (failed && rec.retryable && rec.attempt < CAL.retries.maxAttempts && this.rngSample.chance(retryP)) {
       const r = CAL.retries;
       const delay = pod.config.clientBackoff
         ? r.backoffBaseMs * Math.pow(2, rec.attempt - 1) * this.rngSample.range(0.5, 1.5)

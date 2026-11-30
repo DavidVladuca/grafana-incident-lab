@@ -128,8 +128,10 @@ export const PHASES = ['baseline', 'incident-1', 'incident-2', 'incident-3', 've
 export type Phase = (typeof PHASES)[number];
 
 export interface ProviderCondition {
-  /** Latency range of every payment call, or null for the provider's normal latency. */
+  /** Latency range of the slow calls, or null for the provider's normal latency on every call. */
   tailLatencyMs: [number, number] | null;
+  /** Share of calls that take tailLatencyMs, 0–1; the rest keep the normal latency. Ignored when tailLatencyMs is null. */
+  slowFraction: number;
   /** Intermittent 5xx probability, 0–1. */
   errorRate: number;
 }
@@ -145,8 +147,9 @@ export interface Scenario {
 export const PRESET_NAMES = PHASES;
 export type PresetName = Phase;
 
-const healthy = (): ProviderCondition => ({ tailLatencyMs: null, errorRate: 0 });
-const slowPrimary = (): ProviderCondition => ({ tailLatencyMs: [4000, 6000], errorRate: 0.05 });
+const healthy = (): ProviderCondition => ({ tailLatencyMs: null, slowFraction: 0, errorRate: 0 });
+// The design: a quarter of the calls take 4–6 s (simulationParameters.payment.slowRequestFraction).
+const slowPrimary = (): ProviderCondition => ({ tailLatencyMs: [4000, 6000], slowFraction: 0.25, errorRate: 0.05 });
 
 export const SCENARIO_PRESETS: Record<PresetName, Scenario> = {
   baseline: { phase: 'baseline', trafficMultiplier: 1, providers: { primary: healthy(), secondary: healthy() } },
@@ -157,7 +160,7 @@ export const SCENARIO_PRESETS: Record<PresetName, Scenario> = {
   recurrence: {
     phase: 'recurrence',
     trafficMultiplier: 5,
-    providers: { primary: slowPrimary(), secondary: { tailLatencyMs: [3000, 5000], errorRate: 0.04 } },
+    providers: { primary: slowPrimary(), secondary: { tailLatencyMs: [3000, 5000], slowFraction: 0.25, errorRate: 0.04 } },
   },
 };
 
@@ -176,8 +179,11 @@ function validateProvider(path: string, p: unknown, errors: string[]): ProviderC
   if (Array.isArray(tail) && tail.length === 2 && tail.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0) && tail[0] <= tail[1]) tailOk = true;
   if (!tailOk) errors.push(`${path}.tailLatencyMs must be null or [min, max] in ms with 0 <= min <= max`);
   if (typeof p.errorRate !== 'number' || !(p.errorRate >= 0 && p.errorRate <= 1)) errors.push(`${path}.errorRate must be a number between 0 and 1`);
+  // Optional for older callers: without it, every call is slow, as before.
+  const slow = p.slowFraction ?? 1;
+  if (typeof slow !== 'number' || !(slow >= 0 && slow <= 1)) errors.push(`${path}.slowFraction must be a number between 0 and 1`);
   if (errors.length > before) return null;
-  return { tailLatencyMs: tail === null ? null : [(tail as number[])[0], (tail as number[])[1]], errorRate: p.errorRate as number };
+  return { tailLatencyMs: tail === null ? null : [(tail as number[])[0], (tail as number[])[1]], slowFraction: tail === null ? 0 : (slow as number), errorRate: p.errorRate as number };
 }
 
 export function validateScenario(input: unknown): Validation<Scenario> {
