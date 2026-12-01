@@ -1,9 +1,12 @@
-// How the shop is doing right now, read from the metrics the player sees, and the verdict the game gives it when an
-// incident is closed. The verdict says only what is visible: it does not say whether the repair was the best one.
+// How the shop is doing, read from the metrics the player sees, and the verdict on it. A closed incident's verdict
+// covers the 15 minutes after its repair (agreed per repair in expected.ts, which these readings are held to by the
+// tests); the reading of one moment decides when an incident has settled. A verdict says only what is visible: it does
+// not say whether the repair was the best one.
 // The payment provider's own failures are allowed for: neither its errors nor its slowness count against the shop.
 // The limits below come from the Stage K measurements (docs/audit/stage-k.md); test/lab/health.test.ts holds them to
 // the verdicts agreed for the built repairs, and `npm run sim:verdicts` checks those against the running stack.
 import type { HealthVerdict } from '../../src/game/session.ts';
+import { SKIP_AFTER_MIN } from './history.ts';
 import type { Metrics } from './metrics.ts';
 
 export const HEALTH_WINDOW_SEC = 60;
@@ -71,6 +74,54 @@ export async function readHealth(metrics: Metrics, runId: string, atMs?: number)
   const queries = Object.entries(healthQueries(runId));
   const values = await Promise.all(queries.map(([, query]) => metrics.query(query, atMs)));
   return Object.fromEntries(queries.map(([name], i) => [name, values[i]])) as unknown as Health;
+}
+
+/** The minutes after a repair that its verdict covers. The first one is left out: the change is still rolling out. */
+export const VERDICT_FIRST_MIN = 2;
+export const VERDICT_LAST_MIN = SKIP_AFTER_MIN;
+
+/** A reading with nothing in it: the metrics could not be read. */
+export const NO_HEALTH: Health = {
+  checkoutsPerSec: null,
+  failedCheckouts: null,
+  providerFailures: null,
+  rejectedCheckouts: null,
+  serverErrors: null,
+  checkoutSec: null,
+  providerSec: null,
+  waiting: null,
+  restarts: null,
+  podsAvailable: null,
+};
+
+/**
+ * The shop over the minutes after a repair: the mean of the one-minute readings, except that restarts are counted over
+ * all of them, requests waiting take the worst minute and ready pods the fewest. `complete` says whether the last
+ * minute has been read, which newly written telemetry may not have reached yet.
+ */
+export async function readWindow(metrics: Metrics, runId: string, appliedAtMs: number): Promise<{ health: Health; complete: boolean }> {
+  const minutes: Health[] = [];
+  // One minute after another, so that no store is asked for everything at once.
+  for (let m = VERDICT_FIRST_MIN; m <= VERDICT_LAST_MIN; m++) minutes.push(await readHealth(metrics, runId, appliedAtMs + m * 60_000));
+  const series = `k8s_container_restarts{job="wintergear/shop-api",lab_run_id="${runId}"}[${VERDICT_LAST_MIN * 60}s]`;
+  const restarts = await metrics.query(`sum(max_over_time(${series}) - min_over_time(${series})) or vector(0)`, appliedAtMs + VERDICT_LAST_MIN * 60_000);
+
+  const read = (key: keyof Health) => minutes.map((h) => h[key]).filter((v): v is number => v !== null);
+  const over = (key: keyof Health, fold: (values: number[]) => number) => (read(key).length ? fold(read(key)) : null);
+  const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
+  const health: Health = {
+    checkoutsPerSec: over('checkoutsPerSec', mean),
+    failedCheckouts: over('failedCheckouts', mean),
+    providerFailures: over('providerFailures', mean),
+    rejectedCheckouts: over('rejectedCheckouts', mean),
+    serverErrors: over('serverErrors', mean),
+    checkoutSec: over('checkoutSec', mean),
+    providerSec: over('providerSec', mean),
+    waiting: over('waiting', (v) => Math.max(...v)),
+    restarts,
+    podsAvailable: over('podsAvailable', (v) => Math.min(...v)),
+  };
+  return { health, complete: minutes.at(-1)!.checkoutsPerSec !== null };
 }
 
 /** The verdict on a reading, or null when it cannot be judged: no checkouts, or no data about them. */

@@ -2,10 +2,10 @@
 
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { assessClosing, assessSkipped, INGEST_MS, MAX_WAIT_SEC, readingsOf, SETTLE_SEC, SKIP_READ_EVERY_MS, SKIP_READS } from '../../server/game/closing.ts';
+import { assessClosing, INGEST_MS, MAX_WAIT_SEC, readingsOf, readWritten, SETTLE_SEC, WRITTEN_READ_EVERY_MS, WRITTEN_READS } from '../../server/game/closing.ts';
 import { watchOf } from '../../server/game/content.ts';
 import { changedSettings, effectChecks, inEffect, type Change, type Sources } from '../../server/game/effects.ts';
-import { healthQueries, type Health } from '../../server/game/health.ts';
+import { healthQueries, NO_HEALTH, type Health } from '../../server/game/health.ts';
 import { ACTIONS, readDesign, repair, situationOf } from '../../server/game/path.ts';
 
 const design = readDesign(fileURLToPath(new URL('../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url)));
@@ -96,6 +96,8 @@ describe('closing', () => {
           const name = (Object.keys(names) as (keyof Health)[]).find((n) => names[n] === expr);
           // The restart check looks back over the settle time.
           if (expr.includes('k8s_container_restarts') && expr.includes(`[${SETTLE_SEC}s]`)) return restartsAt.some((r) => r <= sec && r > sec - SETTLE_SEC) ? 1 : 0;
+          // The window of a verdict counts all of its restarts.
+          if (expr.includes('k8s_container_restarts') && expr.includes('[900s]')) return restartsAt.length;
           if (name === 'failedCheckouts') return failing(sec);
           if (name) return GOOD[name];
           return sec >= inEffectFrom ? 1 : 0;
@@ -155,29 +157,49 @@ describe('closing', () => {
     vi.restoreAllMocks();
   });
 
-  it('reads a skipped history until it has settled, or closes with what it shows', async () => {
-    const run = async (world: World) => {
-      let now = APPLIED + 15 * 60_000;
+  describe('the 15 minutes of a written history', () => {
+    const read = async (metrics: Sources['metrics']) => {
       const waits: number[] = [];
-      const state = await assessSkipped(sources(world), change('n-root', 'n-A'), () => now, async (ms) => void (waits.push(ms), (now += ms)));
-      return { state, waits };
+      const health = await readWritten(metrics, 'r-test', APPLIED, async (ms) => void waits.push(ms));
+      return { health, waits };
     };
-    const settled = await run({});
-    expect(settled.state).toMatchObject({ settled: true, verdict: 'stable' });
-    expect(settled.waits).toEqual([INGEST_MS]);
-    const restless = await run({ restartsAt: Array.from({ length: 40 }, (_, i) => 15 * 60 - 120 + i * 20) });
-    expect(restless.state).toMatchObject({ settled: false, verdict: 'stable' });
-    expect(restless.waits).toEqual([INGEST_MS, ...Array(SKIP_READS - 1).fill(SKIP_READ_EVERY_MS)]);
+
+    it('are the mean of minutes 2 to 15 after the repair, with the restarts of all of them', async () => {
+      // Everything fails during the rollout, a fifth of the checkouts for the next seven minutes, none after that.
+      const { health, waits } = await read(sources({ failing: (sec) => (sec <= 60 ? 1 : sec <= 8 * 60 ? 0.2 : 0), restartsAt: [300, 600, 700] }).metrics);
+      expect(health.failedCheckouts).toBeCloseTo(0.1);
+      expect(health.checkoutSec).toBeCloseTo(0.3);
+      expect(health).toMatchObject({ checkoutsPerSec: 100, restarts: 3 });
+      expect(waits).toEqual([INGEST_MS]);
+    });
+
+    it('are read again until the last minute has arrived', async () => {
+      let asked = 0;
+      const world = sources({}).metrics;
+      const late: Sources['metrics'] = {
+        query: async (expr, atMs) => (expr === healthQueries('r-test').checkoutsPerSec && atMs === APPLIED + 15 * 60_000 && ++asked < 3 ? null : world.query(expr, atMs)),
+      };
+      expect((await read(late)).waits).toEqual([INGEST_MS, WRITTEN_READ_EVERY_MS, WRITTEN_READ_EVERY_MS]);
+    });
+
+    it('come back empty when the metrics never answer', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { health, waits } = await read({ query: async () => Promise.reject(new Error('no answer')) });
+      expect(health).toEqual(NO_HEALTH);
+      expect(waits).toHaveLength(WRITTEN_READS);
+      vi.restoreAllMocks();
+    });
   });
 
   it('shows the numbers behind the verdict', () => {
-    expect(readingsOf(GOOD).map((r) => r.value)).toEqual(['0.0%', '0.3 s', '0.0%']);
+    expect(readingsOf(GOOD).map((r) => r.value)).toEqual(['0.0%', '0.3 s', '0.0%', '0']);
     expect(readingsOf({ ...GOOD, failedCheckouts: 0.0002, serverErrors: 0.4, checkoutSec: 5.6, providerSec: 5.58, rejectedCheckouts: 0.694 }).map((r) => r.value)).toEqual([
       '40.0%',
       '5.6 s (payment call 5.6 s)',
       '69.4%',
+      '0',
     ]);
-    expect(readingsOf({ ...GOOD, failedCheckouts: null, checkoutSec: null, rejectedCheckouts: 0.0002 }).map((r) => r.value)).toEqual(['Not available', 'Not available', 'under 0.1%']);
+    expect(readingsOf({ ...GOOD, failedCheckouts: null, checkoutSec: null, rejectedCheckouts: 0.0002, restarts: 4 }).map((r) => r.value)).toEqual(['Not available', 'Not available', 'under 0.1%', '4']);
   });
 
   it('can close each of the built repairs', () => {

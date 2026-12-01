@@ -3,21 +3,28 @@
 // repair can be applied once that node has its content (content.ts, playable). Per incident: investigating -> (correct report) choosing -> (repair) recovering ->
 // closed -> (continue) the next incident; continuing after the last one finishes the game. A recovering incident is
 // closed live, once the change is in effect and the signals have settled (or the longest wait is over), or by skipping
-// ahead: a new run whose history already holds the repair's aftermath. Every incident opens on a new run as well.
+// ahead. Either way it closes with the verdict agreed for the repair, on the 15 minutes after it: unless the player has
+// watched that long, they are written as a new run whose history holds the repair's aftermath. Every incident opens on a
+// new run as well.
 import type { DiagnosisFeedback } from '../../src/game/diagnose.ts';
-import type { SystemState } from '../../src/sim/contract.ts';
-import { EARLY_CALL_PAUSE_SEC, type ActionResponse, type CloseResponse, type Debrief, type Game, type GameResponse, type Incident, type SimulationStatus } from '../../src/game/session.ts';
-import { assessClosing, assessSkipped, readingsOf, WAITING, type ClosingState } from './closing.ts';
+import { EARLY_CALL_PAUSE_SEC, type ActionResponse, type CloseResponse, type Debrief, type Game, type GameResponse, type Incident, type ShopReading, type SimulationStatus } from '../../src/game/session.ts';
+import { assessClosing, INGEST_MS, MAX_WAIT_SEC, readingsOf, readWritten, WAITING, type ClosingState } from './closing.ts';
 import { playable, stories, watchOf } from './content.ts';
 import { debriefOf } from './debrief.ts';
 import type { Change } from './effects.ts';
-import { OPEN_LEAD_MIN, openingRun, seedOf, SKIP_AFTER_MIN, SKIP_INCIDENT_MIN, SKIP_RECOVERY_MIN, skipRun } from './history.ts';
+import { agreedVerdict } from './expected.ts';
+import { NO_HEALTH, readWindow, type Health } from './health.ts';
+import { GAME_SEED, OPEN_LEAD_MIN, openingRun, seedOf, SKIP_AFTER_MIN, SKIP_INCIDENT_MIN, SKIP_RECOVERY_MIN, skipRun } from './history.ts';
 import { createGrader } from './grade.ts';
-import type { Metrics } from './metrics.ts';
+import type { Metrics, RouteMetrics } from './metrics.ts';
+import { readShop } from './shop.ts';
 import { FIRST_NODE, readDesign, repair, situationOf, STAGES, type Situation } from './path.ts';
 import type { NewRun, Simulator } from './simulator.ts';
 import type { SavedGame, Store } from './store.ts';
 
+
+/** Readings of the telemetry are shared between the tabs that ask within this long. */
+const SHARED_MS = 2_500;
 
 /** A request the game refuses; `status` is the HTTP status to answer with. */
 export class GameError extends Error {
@@ -32,18 +39,20 @@ export class GameError extends Error {
 export interface GameOptions {
   designFile: string;
   simulator: Simulator;
-  metrics: Metrics;
+  metrics: Metrics & RouteMetrics;
   /** The logs store, which holds the Kubernetes events. */
   events: Metrics;
   store: Store;
   now?: () => number;
+  /** The seed every run of a game derives its own from; the all-paths test tries others. */
+  seed?: number | string;
   /** Waits; replaced in tests. */
   sleep?: (ms: number) => Promise<void>;
 }
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function createGame({ designFile, simulator, metrics, events, store, now = Date.now, sleep = realSleep }: GameOptions) {
+export function createGame({ designFile, simulator, metrics, events, store, now = Date.now, seed = GAME_SEED, sleep = realSleep }: GameOptions) {
   const sources = { metrics, events };
   let saved = store.load();
   // A game whose node is no longer the incident it was (the design changed under it) cannot go on.
@@ -149,32 +158,51 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
 
   const assess = (game: SavedGame): Promise<ClosingState> => assessClosing(sources, change(game), now());
 
-  /** The game with its shop working again from a moment: once, and only for a Stable shop. */
-  function withRecovery(game: SavedGame, verdict: ClosingState['verdict'], atMs = now()): SavedGame {
-    if (verdict !== 'stable' || recoveryOf(game)) return game;
+  /** The verdict agreed for the open incident's repair. A repair is only applied when there is one. */
+  function verdictFor(game: SavedGame) {
+    const { fromNode, action } = repairOf(game)!;
+    return agreedVerdict(fromNode, action)!;
+  }
+
+  /** The game with its shop working again from a moment: once, and only after a repair whose verdict is Stable. */
+  function withRecovery(game: SavedGame, atMs: number): SavedGame {
+    if (verdictFor(game) !== 'stable' || recoveryOf(game)) return game;
     return { ...game, recoveries: [...game.recoveries, { incidentId: at(game).incidentId, atMs }] };
   }
 
   /** The game as if no recovery of the open incident had been seen yet. */
   const withoutRecovery = (game: SavedGame): SavedGame => ({ ...game, recoveries: game.recoveries.filter((r) => r.incidentId !== at(game).incidentId) });
 
+  /** Reads once per key and moment, however many tabs ask; null when the telemetry cannot be read. */
+  function shared<T>(read: (key: string) => Promise<T>) {
+    let last: { key: string; atMs: number; value: Promise<T | null> } | null = null;
+    return (key: string): Promise<T | null> => {
+      if (!last || last.key !== key || now() - last.atMs >= SHARED_MS) {
+        const value = read(key).catch((error: unknown) => (console.error(error), null));
+        last = { key, atMs: now(), value };
+      }
+      return last.value;
+    };
+  }
+
+  const shopOfRun = shared<ShopReading>((runId) => readShop(metrics, runId, now()));
+  /** Keyed by the run and its repair, so a new one is judged at once. */
+  const judged = shared<ClosingState>(() => assess(saved!));
+
   /** Customers notice the recovery when it happens, whether or not the player has closed the incident. */
   async function noticeRecovery(game: SavedGame): Promise<void> {
-    if (recoveryOf(game)) return;
-    const state = await assess(game).catch(() => null);
+    if (recoveryOf(game) || verdictFor(game) !== 'stable') return;
+    const state = await judged(`${game.runId} ${repairOf(game)!.atMs}`);
     // Something else may have changed the game while the metrics were read.
-    if (state?.settled && saved === game) {
-      const next = withRecovery(game, state.verdict);
-      if (next !== game) save(next);
-    }
+    if (state?.settled && saved === game) save(withRecovery(game, now()));
   }
 
   function story(game: SavedGame): Incident {
     const { title, summary, impact, affects, reportedBeforeSec, reviews, reviewsAfterRecovery } = stories[game.node];
-    // The story runs from its own start, which can lie before the incident was opened. A skip moves the story on, to
-    // `SKIP_AFTER_MIN` minutes after the repair.
+    // The story runs from its own start, which can lie before the incident was opened. Closing moves the story on, to
+    // `SKIP_AFTER_MIN` minutes after the repair at least.
     const closure = closureOf(game);
-    const skippedMs = closure?.how === 'skipped' ? Math.max(0, SKIP_AFTER_MIN * 60_000 - (closure.atMs - repairOf(game)!.atMs)) : 0;
+    const skippedMs = closure ? Math.max(0, SKIP_AFTER_MIN * 60_000 - (closure.atMs - repairOf(game)!.atMs)) : 0;
     const openedAtMs = game.openedAtMs[game.step] - at(game).storyAgeAtOpenSec * 1000 - skippedMs;
     const openSec = (now() - openedAtMs) / 1000;
     const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
@@ -206,7 +234,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
     return debrief;
   }
 
-  function present(game: SavedGame, simulation: SimulationStatus, debrief: Debrief | null): Game {
+  function present(game: SavedGame, simulation: SimulationStatus, debrief: Debrief | null, shop: ShopReading | null): Game {
     const { incidentId, node } = at(game);
     const options = game.phase === 'investigating' ? null : listed(game);
     const applied = repairOf(game);
@@ -232,6 +260,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
       outcome: game.phase === 'closed' && closure ? { how: closure.how, verdict: closure.verdict, readings: readingsOf(closure.health), next: stories[node].next } : null,
       writing,
       mended: !!recoveryOf(game),
+      shop,
       debrief,
       simulation,
     };
@@ -245,8 +274,11 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
     if (asked.phase === 'recovering' && simulation === 'ok' && !writing) await noticeRecovery(asked);
     // The game may have changed meanwhile; what is shown is what is saved now.
     const game = saved!;
+    const status = game.runId === asked.runId ? simulation : await simulationStatus(game);
+    // The shop shows the live run as it is; there is none to show while a new one is written, or after the end.
+    const shop = game.phase !== 'finished' && status === 'ok' && !writing ? await shopOfRun(game.runId) : null;
     const debrief = game.phase === 'finished' ? await result(game) : null;
-    return { game: present(game, game.runId === asked.runId ? simulation : await simulationStatus(game), debrief) };
+    return { game: present(game, status, debrief, shop) };
   }
 
   return {
@@ -257,10 +289,10 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
       exclusively(async () => {
         const design = readDesign(designFile);
         const first = situationOf(design, FIRST_NODE)!;
-        const runId = await simulate(() => simulator.startRun(openingRun(first, true, design.designMeta.states[FIRST_NODE], seedOf(0))));
+        const runId = await simulate(() => simulator.startRun(openingRun(first, true, design.designMeta.states[FIRST_NODE], seedOf(0, seed))));
         const atMs = now();
         save({
-          version: 6, runId, runs: [{ runId, atMs }], startedAtMs: atMs, node: FIRST_NODE, step: 0, phase: 'investigating', openedAtMs: [atMs],
+          version: 7, runId, runs: [{ runId, atMs }], startedAtMs: atMs, node: FIRST_NODE, step: 0, phase: 'investigating', openedAtMs: [atMs],
           finishedAtMs: null, reports: [], repairs: [], earlyCalls: [], recoveries: [], closures: [],
         });
         return view();
@@ -295,7 +327,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
         const design = readDesign(designFile);
         const situation = at(game);
         const { target, state } = repair(design, situation, option.action);
-        if (!playable(design, target)) return { applied: false, ...(await view()) };
+        if (!playable(design, target) || !agreedVerdict(situation.node, option.action)) return { applied: false, ...(await view()) };
 
         await requireSimulation(game);
         await simulate(() => simulator.applyState(state));
@@ -313,27 +345,35 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
         const asked = requireGame();
         if (asked.phase !== 'recovering') throw new GameError(409, 'There is no incident to close now.');
         await requireSimulation(asked);
-        let state: ClosingState;
+        let state: ClosingState | null = null;
         try {
           state = await assess(asked);
         } catch (error) {
           console.error(error);
-          throw new GameError(502, 'The metrics cannot be read. Check that the lab services are running, then try again.');
+          // After the longest wait the incident can be closed whatever the telemetry does.
+          if (now() - repairOf(asked)!.atMs < MAX_WAIT_SEC * 1000) {
+            throw new GameError(502, 'The metrics cannot be read. Check that the lab services are running, then try again.');
+          }
         }
         // Looking at the game may have recorded the recovery meanwhile.
         const game = requireGame();
         const call = { incidentId: at(game).incidentId, atMs: now() };
-        const last = game.earlyCalls[game.earlyCalls.length - 1];
-        if (state.canClose) {
-          // The incident began before it was opened; its history holds that too.
-          const fromMs = game.openedAtMs[game.step] - OPEN_LEAD_MIN * 60_000;
-          const closure = { ...call, verdict: state.verdict, health: state.health, how: 'live' as const, runId: game.runId, fromMs };
-          save({ ...withRecovery(game, state.verdict), phase: 'closed', closures: [...game.closures, closure] });
-        } else if (last?.incidentId !== call.incidentId || call.atMs - last.atMs >= EARLY_CALL_PAUSE_SEC * 1000) {
-          save({ ...game, earlyCalls: [...game.earlyCalls, call] });
+        if (state && !state.canClose) {
+          const last = game.earlyCalls[game.earlyCalls.length - 1];
+          if (last?.incidentId !== call.incidentId || call.atMs - last.atMs >= EARLY_CALL_PAUSE_SEC * 1000) save({ ...game, earlyCalls: [...game.earlyCalls, call] });
+          return { closed: false, unsettled: [WAITING[state.waiting!]], ...(await view()) };
         }
-        const unsettled = state.canClose ? [] : [WAITING[state.waiting!]];
-        return { closed: state.canClose, unsettled, ...(await view()) };
+        const applied = repairOf(game)!;
+        // Unless the live run already holds the whole window, the rest of it is written, as a skip writes it.
+        if (call.atMs - applied.atMs < SKIP_AFTER_MIN * 60_000 + INGEST_MS) return writeAftermath(game, 'live', call.atMs);
+        const health = await readWindow(metrics, game.runId, applied.atMs).then(
+          (r) => r.health,
+          (error: unknown) => (console.error(error), NO_HEALTH),
+        );
+        // The incident began before it was opened; its history holds that too.
+        const fromMs = game.openedAtMs[game.step] - OPEN_LEAD_MIN * 60_000;
+        save(closed(withRecovery(game, applied.atMs + SKIP_RECOVERY_MIN * 60_000), { atMs: call.atMs, health, how: 'live', fromMs }));
+        return { closed: true, unsettled: [], ...(await view()) };
       }),
 
     /**
@@ -345,14 +385,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
         const asked = requireGame();
         if (asked.phase !== 'recovering') throw new GameError(409, 'There is no repair to skip ahead from now.');
         await requireSimulation(asked);
-        const situation = at(asked);
-        const { prev, next } = change(asked);
-        writing = 'skip';
-        try {
-          return await skipAhead(asked, situation, prev, next);
-        } finally {
-          writing = null;
-        }
+        return writeAftermath(asked, 'skipped');
       }),
 
     /** From a closed incident: opens the next one on a new run, or finishes the game after the last one. */
@@ -368,7 +401,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
           const state = design.designMeta.states[next.node];
           writing = 'next';
           try {
-            const moved = await switchRun(game, openingRun(next, false, state, seedOf(game.runs.length)));
+            const moved = await switchRun(game, openingRun(next, false, state, seedOf(game.runs.length, seed)));
             save({ ...moved, node: next.node, step: next.index, phase: 'investigating', openedAtMs: [...game.openedAtMs, now()] });
           } finally {
             writing = null;
@@ -380,28 +413,35 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
       }),
   };
 
-  async function skipAhead(asked: SavedGame, situation: Situation, prev: SystemState, next: SystemState): Promise<CloseResponse> {
-    const startedMs = now();
-    const game = await switchRun(asked, skipRun(situation, situation.index === 0, prev, next, seedOf(asked.runs.length)));
-    const skipped: Change = { runId: game.runId, prev, next, appliedAtMs: startedMs - SKIP_AFTER_MIN * 60_000 };
-    const state = await assessSkipped(sources, skipped, now, sleep);
-    if (!state) throw new GameError(502, 'The metrics cannot be read. Check that the lab services are running, then try again.');
+  /** The game with its open incident closed, on the verdict agreed for its repair. */
+  function closed(game: SavedGame, how: { atMs: number; health: Health; how: 'live' | 'skipped'; fromMs: number }): SavedGame {
+    const closure = { incidentId: at(game).incidentId, verdict: verdictFor(game), runId: game.runId, ...how };
+    return { ...game, phase: 'closed', closures: [...game.closures, closure] };
+  }
 
-    const closure = {
-      incidentId: situation.incidentId,
-      atMs: now(),
-      verdict: state.verdict,
-      health: state.health,
-      how: 'skipped' as const,
-      runId: game.runId,
-      fromMs: skipped.appliedAtMs - SKIP_INCIDENT_MIN * 60_000,
-    };
-    // The story shows the shop working again a few minutes after the repair, as its history does.
-    const told = withRecovery(withoutRecovery(game), state.verdict, skipped.appliedAtMs + SKIP_RECOVERY_MIN * 60_000);
-    // What `view` shows from here on is no longer being written.
-    writing = null;
-    save({ ...told, phase: 'closed', closures: [...game.closures, closure] });
-    return { closed: true, unsettled: [], ...(await view()) };
+  /**
+   * Closes the incident on a new run whose history holds the incident, the repair `SKIP_AFTER_MIN` minutes ago and what
+   * came of it. Takes as long as writing the history, about half a minute. A live close is dated to the player's call, a
+   * skip to the moment its history is there.
+   */
+  async function writeAftermath(asked: SavedGame, how: 'live' | 'skipped', calledAtMs?: number): Promise<CloseResponse> {
+    const situation = at(asked);
+    const { prev, next } = change(asked);
+    writing = how === 'live' ? 'verdict' : 'skip';
+    try {
+      const startedMs = now();
+      const game = await switchRun(asked, skipRun(situation, situation.index === 0, prev, next, seedOf(asked.runs.length, seed)));
+      const appliedAtMs = startedMs - SKIP_AFTER_MIN * 60_000;
+      const health = await readWritten(metrics, game.runId, appliedAtMs, sleep);
+      // The story shows the shop working again a few minutes after the repair, as its history does.
+      const told = withRecovery(withoutRecovery(game), appliedAtMs + SKIP_RECOVERY_MIN * 60_000);
+      // What `view` shows from here on is no longer being written.
+      writing = null;
+      save(closed(told, { atMs: calledAtMs ?? now(), health, how, fromMs: appliedAtMs - SKIP_INCIDENT_MIN * 60_000 }));
+      return { closed: true, unsettled: [], ...(await view()) };
+    } finally {
+      writing = null;
+    }
   }
 }
 

@@ -30,7 +30,7 @@ function IncidentCard({ index, incident }: { index: number; incident: IncidentDe
     ['Closed', incident.skipped ? 'Skipped ahead 15 minutes' : `Watched live, after ${duration(incident.toCloseSec)}`],
     ['Early calls', number(incident.earlyCalls)],
     ['Failed requests', requestsText(incident.requests)],
-    ['Result at closing', healthVerdictNames[incident.verdict ?? 'unknown']],
+    ['Result, 15 minutes after', healthVerdictNames[incident.verdict]],
     ...incident.readings.map((r): [string, string] => [r.label, r.value]),
   ];
 

@@ -47,6 +47,22 @@ export interface Incident {
   reviews: Review[];
 }
 
+/** The shop's endpoints, as the shop's pages use them. */
+export type ShopRoute = 'products' | 'availability' | 'cart' | 'checkout';
+
+/** How requests to one endpoint fare right now. */
+export interface RouteHealth {
+  /** Shares of requests answered with a server error, and turned away by the rate limit (0 to 1). */
+  failed: number;
+  rejected: number;
+  /** Latency, in seconds: half of the requests are quicker than p50Sec, 95% quicker than p95Sec. */
+  p50Sec: number;
+  p95Sec: number;
+}
+
+/** null for an endpoint nobody asked for lately. */
+export type ShopReading = Record<ShopRoute, RouteHealth | null>;
+
 /** How to follow the applied repair in Grafana. */
 export interface Recovery {
   summary: string;
@@ -60,12 +76,11 @@ export interface HealthReading {
   value: string;
 }
 
-/** A closed incident. */
+/** A closed incident: the verdict on the 15 minutes after its repair, and the readings of that time. */
 export interface Outcome {
   /** Watched live, or skipped ahead past the repair. */
   how: 'live' | 'skipped';
-  /** null when the metrics held nothing to judge. */
-  verdict: HealthVerdict | null;
+  verdict: HealthVerdict;
   readings: HealthReading[];
   /** What comes next; null after the last incident. */
   next: string | null;
@@ -90,8 +105,8 @@ export interface IncidentDebrief {
   skipped: boolean;
   /** The run and the stretch of time that show the incident in Grafana. */
   review: { runId: string; fromMs: number; toMs: number };
-  /** How the shop did when it was closed. */
-  verdict: HealthVerdict | null;
+  /** How the shop did in the 15 minutes after the repair. */
+  verdict: HealthVerdict;
   readings: HealthReading[];
   earlyCalls: number;
   /** The shop's requests while the incident was open; null when the metrics could not be read. */
@@ -128,10 +143,12 @@ export interface Game {
   recovery: Recovery | null;
   /** Set once the incident is closed. */
   outcome: Outcome | null;
-  /** The trouble is over for customers: the shop works again. */
+  /** The shop's customers say it works again: the reviews after a recovery are in. */
   mended: boolean;
-  /** The player is waiting while a new run is written: skipping ahead, or opening the next incident. */
-  writing: 'skip' | 'next' | null;
+  /** How the shop's requests fare now; null while a new run is written, or when the metrics cannot be read. */
+  shop: ShopReading | null;
+  /** The player is waiting while a new run is written: skipping ahead, closing, or opening the next incident. */
+  writing: 'skip' | 'verdict' | 'next' | null;
   /** Set once the game is finished. */
   debrief: Debrief | null;
   simulation: SimulationStatus;

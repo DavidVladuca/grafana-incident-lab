@@ -1,6 +1,7 @@
-// Fake shop API. Every call reads the shared sim state and injects latency
-// and failures for the services it depends on. Swap for a real backend later.
-import { getState, type ServiceId } from '../sim/state';
+// Fake shop API. Every call takes as long, and fails as often, as the endpoints it depends on do right now in the
+// game's telemetry (src/sim/state.ts). Swap for a real backend later.
+import type { ShopRoute } from '../game/session';
+import { getShopHealth } from '../sim/state';
 import {
   FREE_SHIPPING_THRESHOLD,
   PAST_ORDERS,
@@ -11,6 +12,7 @@ import {
   type Product,
 } from '../data/shop';
 import type { CartItem, Customer } from './store';
+import { draw } from './traffic';
 
 export class ApiError extends Error {
   constructor(
@@ -23,19 +25,12 @@ export class ApiError extends Error {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Simulate a request that depends on the given services (the database always counts). */
-async function call<T>(services: ServiceId[], run: () => T): Promise<T> {
-  const state = getState();
-  const deps = [...new Set<ServiceId>([...services, 'database'])].map((id) => state.services[id]);
-
-  const latency = 120 + Math.random() * 120 + Math.max(...deps.map((d) => d.latencyMs));
-  const stalls = deps.map((d) => (d.stall && Math.random() < d.stall.rate ? d.stall.ms : 0));
-  await sleep(latency + Math.max(...stalls));
-
-  const survive = deps.reduce((p, d) => p * (1 - d.errorRate), 1);
-  if (Math.random() > survive) {
-    throw new ApiError(500, 'Internal server error');
-  }
+/** Simulate a request that depends on the given endpoints. */
+async function call<T>(routes: ShopRoute[], run: () => T, failure = 'Internal server error'): Promise<T> {
+  const { delayMs, outcome } = draw(getShopHealth(), routes);
+  await sleep(delayMs);
+  if (outcome === 'rejected') throw new ApiError(429, 'The shop is very busy right now');
+  if (outcome === 'failed') throw new ApiError(500, failure);
   return run();
 }
 
@@ -47,7 +42,7 @@ export interface ProductQuery {
 }
 
 export const fetchProducts = (query: ProductQuery = {}) =>
-  call(['catalog'], () => {
+  call(['products'], () => {
     const q = query.q?.trim().toLowerCase();
     let list = PRODUCTS.filter(
       (p) =>
@@ -62,13 +57,16 @@ export const fetchProducts = (query: ProductQuery = {}) =>
   });
 
 export const fetchProduct = (slug: string) =>
-  call(['catalog'], () => {
+  call(['products', 'availability'], () => {
     const product = PRODUCTS.find((p) => p.slug === slug);
     if (!product) throw new ApiError(404, 'Product not found');
     return product;
   });
 
-export const fetchOrders = (placed: Order[]) => call(['payments'], () => [...placed, ...PAST_ORDERS]);
+export const fetchOrders = (placed: Order[]) => call(['products'], () => [...placed, ...PAST_ORDERS]);
+
+/** The server's side of putting something in the cart, which itself lives in the browser. */
+export const addToCart = () => call(['cart'], () => undefined, 'We could not add this to your cart');
 
 export function getProduct(id: string): Product | undefined {
   return PRODUCTS.find((p) => p.id === id);
@@ -90,9 +88,9 @@ export interface PlaceOrderInput {
   card: { last4: string; brand: string };
 }
 
-/** Charges the card and creates the order: depends on checkout + payments. */
+/** Charges the card and creates the order. */
 export const placeOrder = ({ cart }: PlaceOrderInput) =>
-  call(['checkout', 'payments'], (): Order => {
+  call(['checkout'], (): Order => {
     const { lines, total } = priceCart(cart);
     if (lines.length === 0) throw new ApiError(400, 'Your bag is empty');
     return {
@@ -108,4 +106,4 @@ export const placeOrder = ({ cart }: PlaceOrderInput) =>
         price: l.product.price,
       })),
     };
-  });
+  }, 'We could not complete your order');

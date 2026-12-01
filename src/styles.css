@@ -1552,15 +1552,6 @@ button:focus-visible,
   --stage-off-text: #e0a3a0;
 }
 
-.remediation--unknown {
-  --stage: #8b949e;
-  --stage-btn: #4b535d;
-  --stage-btn-hover: #404750;
-  --stage-off: #262b31;
-  --stage-off-border: #3a4149;
-  --stage-off-text: #b0b8c1;
-}
-
 .status__verdict {
   color: var(--stage);
 }

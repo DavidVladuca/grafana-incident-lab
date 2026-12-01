@@ -19,7 +19,7 @@ export const SKIP_RECOVERY_MIN = 3;
 export const SKIP_HISTORY_MIN = 25;
 
 /** The seed of a game's nth run. The first keeps the plain seed that the evidence tests use. */
-export const seedOf = (runIndex: number): number | string => (runIndex === 0 ? GAME_SEED : `${GAME_SEED}-${runIndex}`);
+export const seedOf = (runIndex: number, gameSeed: number | string = GAME_SEED): number | string => (runIndex === 0 ? gameSeed : `${gameSeed}-${runIndex}`);
 
 /**
  * The system before an incident, and what starts it. The first incident is a new release going out, so the history

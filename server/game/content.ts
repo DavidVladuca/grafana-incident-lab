@@ -4,6 +4,7 @@
 import type { Recovery } from '../../src/game/session.ts';
 import type { SystemState } from '../../src/sim/contract.ts';
 import { changedSettings, type Setting } from './effects.ts';
+import { AGREED } from './expected.ts';
 import { hasFeedback } from './grade.ts';
 import { situationOf, type Action, type Design } from './path.ts';
 
@@ -180,10 +181,10 @@ export function watchOf(node: string, prev: SystemState, next: SystemState): Rec
 }
 
 /**
- * Whether a repair that leads to \`target\` can be applied: the incident it opens has a story and feedback texts, or it
- * ends the game on a node the design has assessed. Other repairs still say they are not available yet.
+ * Whether a repair that leads to `target` can be applied: the incident it opens has a story, feedback texts and agreed
+ * verdicts, or it ends the game on a node the design has assessed. Other repairs still say they are not available yet.
  */
 export function playable(design: Design, target: string): boolean {
-  if (situationOf(design, target)) return Object.hasOwn(stories, target) && hasFeedback(target);
+  if (situationOf(design, target)) return Object.hasOwn(stories, target) && hasFeedback(target) && Object.hasOwn(AGREED, target);
   return !!design.nodes[target]?.assessment;
 }

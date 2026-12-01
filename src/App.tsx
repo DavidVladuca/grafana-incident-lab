@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { resolveIncident, startIncident } from './sim/state';
+import { setShopHealth } from './sim/state';
 import { investigationSteps } from './data/investigation';
 import { Header } from './components/Header';
 import { BrowserPanel } from './components/BrowserPanel';
@@ -36,11 +36,14 @@ export default function App() {
   const incidentKey = playing ? `${playing.runId} ${playing.incidentId}` : null;
   const incidentId = playing?.incidentId;
 
-  // Break the fake shop in the way the open incident describes, and mend it once the trouble is over.
-  const mended = playing?.mended ?? false;
+  // The fake shop fails and lags as the game's telemetry says. While a new run is written there is no reading, and the
+  // last one stays; without a game, the shop works.
+  const shop = playing?.shop ?? null;
+  const isPlaying = playing !== null;
   useEffect(() => {
-    if (incidentId) (mended ? resolveIncident : startIncident)(incidentId);
-  }, [incidentKey, incidentId, mended]);
+    if (!isPlaying) setShopHealth(null);
+    else if (shop) setShopHealth(shop);
+  }, [isPlaying, shop]);
 
   // A new incident starts with a closed, empty report and no action picked.
   useEffect(() => {

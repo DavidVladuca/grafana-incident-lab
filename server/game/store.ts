@@ -6,7 +6,7 @@ import type { Health } from './health.ts';
 import { STAGES, type Action } from './path.ts';
 
 export interface SavedGame {
-  version: 6;
+  version: 7;
   /** The run the game is on now. */
   runId: string;
   /** Every run of the game, in order, and when it became the game's. */
@@ -28,10 +28,10 @@ export interface SavedGame {
   /** When the shop was first seen to work again after a repair, for the incidents where it did. */
   recoveries: { incidentId: string; atMs: number }[];
   /**
-   * When each incident was closed, with the verdict on the shop and the reading behind it; whether it was watched live
-   * or skipped; and the run, from when, that holds the incident as it ended.
+   * When each incident was closed, with the verdict on its repair and the reading of the 15 minutes after it; whether it
+   * was watched live or skipped; and the run, from when, that holds the incident as it ended.
    */
-  closures: { incidentId: string; atMs: number; verdict: HealthVerdict | null; health: Health; how: 'live' | 'skipped'; runId: string; fromMs: number }[];
+  closures: { incidentId: string; atMs: number; verdict: HealthVerdict; health: Health; how: 'live' | 'skipped'; runId: string; fromMs: number }[];
 }
 
 export interface Store {
@@ -45,7 +45,7 @@ function isSavedGame(value: unknown): value is SavedGame {
   const g = value as Partial<SavedGame> | null;
   return (
     !!g &&
-    g.version === 6 &&
+    g.version === 7 &&
     typeof g.node === 'string' &&
     typeof g.runId === 'string' &&
     Number.isInteger(g.step) &&

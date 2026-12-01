@@ -1,24 +1,23 @@
-// Closing the built repairs, checked against the running stack: each incident of the built path runs on its own generator
-// (ports 4411 up, so the lab's run on SIM_PORT is untouched), a repair is applied after 4 minutes, and the game's own
-// rules (server/game/closing.ts) say when it can be closed and with what verdict. Needs the observability stack
-// (npm run obs:up); a full run of the 12 repairs takes about half an hour (more at once overloads the stores). With --skip
-// it checks the time skip instead: each repair's aftermath is written as history and judged as a skip judges it, which
-// takes a few minutes for all 12. Runs are named verdict-…, which the player dashboards hide.
+// The built repairs, checked against the running stack, each incident on its own generator (ports 4411 up, so the lab's
+// run on SIM_PORT is untouched). With --skip, each repair's 15-minute aftermath is written as history and read as closing
+// reads it: its verdict must be the agreed one (server/game/expected.ts), which takes a few minutes for all 12. Without
+// it, a repair is applied live after 4 minutes and the game's rules (server/game/closing.ts) say when it can be closed,
+// which takes about half an hour (more at once overloads the stores); the verdict shown there is only the shop at that
+// moment. Needs the observability stack (npm run obs:up). Runs are named verdict-…, which the player dashboards hide.
 // Usage: node server/scripts/verdicts-live.mjs [--skip] [--parallel 2] ["n-A D" ...]
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assessClosing, assessSkipped, MAX_WAIT_SEC } from '../game/closing.ts';
+import { assessClosing, INGEST_MS as SKIP_INGEST_MS, MAX_WAIT_SEC, readWritten } from '../game/closing.ts';
 import { readHealth, verdictOf } from '../game/health.ts';
+import { AGREED } from '../game/expected.ts';
 import { SKIP_AFTER_MIN, skipRun } from '../game/history.ts';
 import { loki, prometheus } from '../game/metrics.ts';
+import { readShop } from '../game/shop.ts';
 import { ACTIONS, readDesign, repair, situationOf } from '../game/path.ts';
 import { httpSimulator } from '../game/simulator.ts';
 import { loadEnv } from './lib.mjs';
 
-/** As agreed in docs/plans/step-5-all-paths.md; one letter per repair A to D: Stable, Partly stable, Failing. */
-const AGREED = { 'n-root': 'SSSS', 'n-A': 'SSSP', 'n-AA': 'SFSF' };
-const NAMES = { S: 'stable', P: 'partly-stable', F: 'still-failing' };
 /** How long the incident has run when the repair is applied. */
 const LEAD_MIN = 4;
 const BACKFILL_MIN = 10;
@@ -43,7 +42,7 @@ const metrics = prometheus(`http://127.0.0.1:${env.PROMETHEUS_PORT}`);
 const sources = { metrics, events: loki(`http://127.0.0.1:${env.LOKI_PORT}`) };
 
 // The incidents of the built path.
-const BUILT = ['n-root', 'n-A', 'n-AA'].map((node) => situationOf(design, node));
+const BUILT = Object.keys(AGREED).map((node) => situationOf(design, node));
 const all = BUILT.flatMap((step) => ACTIONS.map((action) => ({ step, action, name: `${step.node} ${action}` })));
 const unknown = args.filter((a) => !all.some((c) => c.name === a));
 if (unknown.length) throw new Error(`unknown repair: ${unknown.join(', ')} (like "n-A D")`);
@@ -71,16 +70,31 @@ async function checkSkip({ step, action, name }, port, generatorUrl) {
   });
   if (!started.ok) throw new Error(`run: ${started.status} ${await started.text()}`);
   const writtenSec = (Date.now() - startedMs) / 1000;
-  const result = await assessSkipped(sources, { runId, prev: state, next, appliedAtMs: startedMs - SKIP_AFTER_MIN * 60_000 }, Date.now, sleep);
-  if (!result) throw new Error('the telemetry could not be read');
+  const health = await readWritten(metrics, runId, startedMs - SKIP_AFTER_MIN * 60_000, sleep);
+  const verdict = verdictOf(health);
+  const closedSec = (Date.now() - startedMs) / 1000;
 
-  const agreed = NAMES[AGREED[step.node][ACTIONS.indexOf(action)]];
-  const ok = result.verdict === agreed;
+  const agreed = AGREED[step.node][ACTIONS.indexOf(action)];
+  // The shop the player sees must fare as Grafana's numbers say: checkout's failures (the provider's too), refusals
+  // and latency.
+  const atMs = Date.now() - SKIP_INGEST_MS;
+  const [shop, now] = await Promise.all([readShop(metrics, runId, atMs), readHealth(metrics, runId, atMs)]);
+  const near = (a, b, within) => Math.abs((a ?? 0) - (b ?? 0)) <= within;
+  const c = shop.checkout;
+  const shopOk =
+    c !== null &&
+    near(c.failed, now.failedCheckouts + now.providerFailures, 0.07) &&
+    near(c.rejected, now.rejectedCheckouts, 0.07) &&
+    near(c.p95Sec, now.checkoutSec, 0.25 * now.checkoutSec + 0.1);
+  const pages = Object.entries(shop).map(([route, h]) => `${route} ${h ? `${percent(h.failed)} failing, ${percent(h.rejected)} refused, p95 ${seconds(h.p95Sec)}` : '-'}`);
+
+  const ok = verdict === agreed && shopOk;
   console.log(
-    `${ok ? 'ok  ' : 'FAIL'} ${name}: ${result.verdict ?? 'no verdict'} (agreed ${agreed}), ${result.settled ? 'settled' : `not settled (${result.waiting})`}; ` +
-      `history written in ${writtenSec.toFixed(0)} s, closed after ${((Date.now() - startedMs) / 1000).toFixed(0)} s`,
+    `${ok ? 'ok  ' : 'FAIL'} ${name}: ${verdict ?? 'no verdict'} (agreed ${agreed}) over the 15 minutes; ` +
+      `history written in ${writtenSec.toFixed(0)} s, closed after ${closedSec.toFixed(0)} s`,
   );
-  console.log(`     at closing: ${line(result.health)}`);
+  console.log(`     15 minutes: ${line(health)}`);
+  console.log(`     shop ${shopOk ? 'matches' : 'DIFFERS'}: ${pages.join('; ')}`);
   return ok;
 }
 
@@ -131,10 +145,11 @@ async function check({ step, action, name }, port) {
       if (inEffectSec === null && state.waiting !== 'taking-effect') inEffectSec = sec;
     } while (!state?.canClose && sec < MAX_WAIT_SEC + 60);
 
-    const agreed = NAMES[AGREED[step.node][ACTIONS.indexOf(action)]];
-    const ok = state.canClose && state.settled && state.verdict === agreed;
+    const agreed = AGREED[step.node][ACTIONS.indexOf(action)];
+    // Closing is possible however the shop does; the verdict comes from the 15 minutes, which --skip checks.
+    const ok = state.canClose;
     const how = !state.canClose ? 'STUCK' : state.settled ? 'settled' : `longest wait (${state.waiting})`;
-    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${state.verdict ?? 'no verdict'} (agreed ${agreed}), ${how} after ${(sec / 60).toFixed(1)} min, in effect seen at ${inEffectSec === null ? 'never' : `${(inEffectSec / 60).toFixed(1)} min`}`);
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${how} after ${(sec / 60).toFixed(1)} min, in effect seen at ${inEffectSec === null ? 'never' : `${(inEffectSec / 60).toFixed(1)} min`}; then ${state.verdict ?? 'no verdict'} (agreed over 15 min: ${agreed})`);
     console.log(`     at closing: ${line(state.health)}`);
     console.log(`     before:     ${verdictOf(before) ?? 'no verdict'}; ${line(before)}`);
     if (unanswered) console.log(`     ${unanswered} checks got no answer from the stores`);
@@ -153,6 +168,6 @@ for (let i = 0; i < cases.length; i += parallel) {
   results.push(...(await Promise.all(cases.slice(i, i + parallel).map((c, k) => check(c, 4411 + k)))));
 }
 const failed = results.filter((ok) => !ok).length;
-const how = skipMode ? 'got' : 'settled with';
-console.log(failed ? `${failed} of ${results.length} did not ${skipMode ? 'get' : 'settle with'} the agreed verdict` : `all ${results.length} repairs ${how} the agreed verdict`);
+const [good, bad] = skipMode ? ['got the agreed verdict', 'did not get the agreed verdict'] : ['could be closed', 'could not be closed'];
+console.log(failed ? `${failed} of ${results.length} ${bad}` : `all ${results.length} repairs ${good}`);
 process.exit(failed ? 1 : 0);

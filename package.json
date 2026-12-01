@@ -27,7 +27,8 @@
     "sim:audit:live": "node server/scripts/audit-live.mjs",
     "sim:verdicts": "node server/scripts/verdicts-live.mjs",
     "dashboards:build": "node server/scripts/build-player-dashboards.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:paths": "vitest run --config vitest.paths.config.ts"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",

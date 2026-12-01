@@ -16,7 +16,7 @@ Design source: `ARCHITECTURE.md` and `grafana_incident_tree_FINAL_ARCHITECTURE.j
 ## Decisions
 
 - **A wrong action never traps the player.** Once the signals stop changing they close the incident; the fault carries into the next one and lowers the score. There is no second try.
-- **At closing, the game says only what is visible:** Stable, Partly stable or Still failing. It does not say whether the action was the best one; hidden costs show in later incidents and on the final page.
+- **At closing, the game says only what is visible:** Stable, Partly stable or Still failing. It does not say whether the action was the best one; hidden costs show in later incidents and on the final page. The verdict covers the 15 minutes after the action, whenever and however the incident is closed (Stage V).
 - **System Health Score** comes from the final system state alone (the design's remaining faults). Attempts, downtime and failed requests are shown beside it, not mixed into it.
 - **Two ways to close an incident** (2026-12-01): watch the repair live and press **Close incident** once it has settled (1 minute steady), or **Skip ahead 15 minutes** at any time. Moving to the next incident always skips ahead ("a week later"). Skipping is not penalised.
 - Scoring, **Guide** and **Help** come after the paths.
@@ -142,15 +142,15 @@ A crash restarts the count, because between crashes Incident 1 reads Stable even
 
 **5. Calls made too early stay possible and counted**, as now (at most once per 15 s). The player still judges from Grafana when the change has worked. The "not yet" answer says only *still taking effect* or *signals still changing*, never the verdict.
 
-**6. At closing**, the player sees the verdict and the two or three readings behind it: failing share, checkout delay, rejected checkouts. The verdict and the readings are saved for the final page.
+**6. At closing**, the player sees the verdict and the two or three readings behind it: failing share, checkout delay, rejected checkouts. The verdict and the readings are saved for the final page. *Replaced on 2026-12-01 by Stage V: the verdict covers the 15 minutes after the repair, whenever the incident is closed, and a fourth reading shows the pods restarted.*
 
 **7. What to watch** is built from the changed settings: one line each, saying what shows the change is in effect and on which panel. Below them goes one line about the overview (failing share and checkout latency). The per-incident note stays where the incident needs it, like Incident 3's slow provider.
 
 **8. What goes:** the per-incident conditions in `server/game/recovery.ts`, including Incident 2's "reservations no longer read in full", which only fits action A. Until Stage O, the shop and the reviews count as recovered when the incident settles as Stable.
 
 **Accepted consequences:**
-- A verdict says nothing about trouble that returns later than the watch. Incident 1 C settles as Stable about 4 minutes after the action and crashes again later, which shows in Incident 2. This is as agreed.
-- On `n-DB`, the verdict depends on how long the player investigated before acting. It only affects what is shown, because the score comes from the final state.
+- A verdict says nothing about trouble that returns later than the watch. Incident 1 C settles as Stable about 4 minutes after the action and crashes again later, which shows in Incident 2. This is as agreed. *(Stage V: the verdict now covers the 15 minutes, so a crash that comes within them counts.)*
+- On `n-DB`, the verdict depends on how long the player investigated before acting. It only affects what is shown, because the score comes from the final state. *(Stage V: it no longer does.)*
 - Closing an incident live takes a few minutes after the action (see the result above); the time skip below is the fast way.
 
 **Done when:** each of the 12 built actions can be closed and none gets stuck. Done on 2026-12-01.
@@ -187,7 +187,7 @@ The result page says, per incident, whether the player watched live or skipped; 
 
 **What it changes**
 - Waiting per game falls to about 2–2.5 minutes when every incident is skipped (three skips of about 25 s and two of about 20 s).
-- A skip reads the verdict 15 minutes after the action, however long the player investigated. A live close reads it a few minutes after; the two can differ when trouble returns later (Incident 1 C's crashes show only after a skip). The score comes from the final state either way.
+- A skip reads the verdict 15 minutes after the action, however long the player investigated. A live close read it a few minutes after, so the two could differ when trouble returned later (Incident 1 C's crashes showed only after a skip). *Stage V removed that: a live close also writes the rest of the 15 minutes, and both give the verdict agreed for the repair.* The score comes from the final state either way.
 - The player dashboards switch their run variable to "the live run", and **Open Grafana** no longer needs a run ID. Audit and verdict tools keep their own run names, which the dashboards ignore.
 - A game becomes several runs (six for three incidents). The result page must add up failed requests across them, and **Review in Grafana** shows only the last run unless it gets one link per incident.
 - Each run's seed comes from the game's seed and the step, so a game stays reproducible.
@@ -237,26 +237,83 @@ Result:
 
 ### Stage O — The shop follows the telemetry (Sonnet)
 
-- [ ] The shop in the lab takes failures and delay from the health snapshot of the live run, through the game server, so it changes at once after a skip.
-- [ ] The fixed failure settings per incident in `src/sim/state.ts` go.
+- [x] The shop in the lab takes failures and delay from the health snapshot of the live run, through the game server, so it changes at once after a skip.
+- [x] The fixed failure settings per incident in `src/sim/state.ts` go.
 
-Open, from the review on 2026-12-01:
-- **One reading for both.** While an incident settles, every 3-second poll of the lab already runs about 34 queries for the closing rules. The shop must reuse that reading, not ask again, or the load doubles with each open tab.
-- **The reading is too coarse for the shop.** It has failed checkouts and the server error share of all requests, not errors per page. Showing "browsing works, checkout fails" apart from "everything fails" needs errors by route.
+**Done when:** the shop behaves as Grafana shows for all 12 built actions. Done on 2026-12-01.
 
-**Done when:** the shop behaves as Grafana shows for all 12 built actions.
+Result:
+- `server/game/shop.ts` reads each endpoint apart (failed share, rejected share, p50 and p95 over the last 30 s) with three queries. The reading comes with `GET /game`; one reading serves every tab that asks within 2.5 s, and so does the closing assessment made while an incident settles.
+- The lab passes it to the shop through `src/sim/state.ts`; `src/shop/traffic.ts` draws each request's delay and outcome from it. Product pages use the products and availability endpoints, **Add to cart** the cart endpoint (it can now fail), payment the checkout endpoint. Declined cards (402) are not faked.
+- While a new run is written the shop keeps its last reading; with no game it works.
+- `npm run sim:verdicts -- --skip` now also compares the shop's checkout reading with the health reading: all 12 matched. In the browser, Incident 3 broke product pages as Grafana showed (about 86% failing), and after repair A they loaded in about 0.1 s while checkout took about 5 s, the slow provider.
+- The shop follows the telemetry as it happens, so it recovers a little before the reviews, which still wait for the incident to settle.
 
 ### Stage P — All-paths test (Sonnet)
 
-- [ ] An automatic check, on simulated time, that every available action applies, settles and gets a verdict, and that no route gets stuck.
-- [ ] It builds each route the way Stage S's skips do, incident by incident, so it tests the histories a player actually gets.
+- [x] An automatic check, on simulated time, that every available action applies, settles and gets a verdict, and that no route gets stuck.
+- [x] It builds each route the way Stage S's skips do, incident by incident, so it tests the histories a player actually gets.
 
-Open, from the review on 2026-12-01:
-- **More seeds.** The verdicts were checked with seeds 42 and 7, but a game's later runs use `42-1`, `42-2` and so on. Try several seeds per action, because some verdicts sit close to their limits.
-- **Expected verdicts for the other 72 actions.** Only the 12 built ones are agreed. Proposal: derive them from the Stage K measurements with the Stage L rules, then review them in one go.
-- **The generator container (256 MB) under the heaviest histories.** Branch C's crash loops reach about 4,000 requests per second; try them in the container before building that branch.
+**Done when:** it covers the built actions and grows with each new branch. Done on 2026-12-01.
 
-**Done when:** it covers the built actions and grows with each new branch.
+Result:
+- `npm run test:paths` (`test/lab/all-paths.paths.ts`) plays every repair the game offers through the real game server and simulator on a virtual clock, closing each both ways (skip and live), then goes on to the next incident or the end. It also checks the shop against the verdict's numbers, that every incident offers a repair, and the agreed verdicts of repairs not offered yet. No lab services are needed: an in-memory store (`test/lab/offline-metrics.ts`) answers the game's Prometheus and Loki queries. It has 32 checks since Stage V (about 15 minutes per seed); it is not part of `npm test`.
+- The store's readings match the live stack's for all 12 skips of seed 42. A deliberately wrong expected verdict makes the test fail.
+- It grows by itself: a new branch's repairs are found from the design and `playable`, and fail the test until their verdicts are entered in `server/game/expected.ts` (also used by `npm run sim:verdicts`).
+- **More seeds:** every run of a game derives its seed from the game's, and the test plays with the game's own (42); `PATHS_SEEDS=42,7 npm run test:paths` adds others (about 15 minutes each since Stage V).
+- **The other 72 verdicts** are proposed in [`docs/audit/proposed-verdicts.md`](../audit/proposed-verdicts.md), measured with the Stage V window and 4 seeds (17 Stable, 4 Partly stable, 51 Still failing), with 1 flagged to check (`n-DC` A). **Not yet agreed.**
+- **Generator container:** branch C's heaviest histories peak at about 110 MiB of 256, with no restart.
+
+### Stage V — One verdict for the 15 minutes after a repair (Opus to plan; Sonnet to build)
+
+Agreed and built on 2026-12-01. Replaces Stage M's rule 6 (verdict at the moment of closing) and its accepted consequences about timing.
+
+**Why.** The verdict is read from one moment, and 26 of the 84 repairs leave the memory leak running: the pods run out of memory together every 4–5 minutes, and the shop reads Stable between two crashes and Still failing during one. Incident `n-D` repair C, seed 42, minute by minute after the repair: `FSSSFPSSSPFPSSS`, with 4 restarts. So the verdict depended on when the player closed, and live closing (which waits for a quiet minute) tended to catch the shop at its best.
+
+Measured offline for 12 repairs (the 5 flagged in [`proposed-verdicts.md`](../audit/proposed-verdicts.md), the leak cases and stable controls) with 4 seeds (42, 7, 42-2, 42-5), closing at any minute from 3 to 15:
+
+| Way of judging | Repairs whose verdict depends on seed or moment |
+|---|---|
+| One reading at closing (today) | 6 of 12 |
+| Mean, worst or majority of the minutes since the repair | 4 to 6 |
+| Any of those with "a restart means not Stable" | 7 |
+| **Mean of minutes 2–15 after the repair** | **1** (`n-DC` A, by seed only) |
+| The same with "a restart means not Stable" | 2 |
+
+Only a window that is the same whenever the player closes removes the effect. A crash rule makes things worse, because restarts come at different moments.
+
+#### Rules (agreed on 2026-12-01)
+
+1. **The verdict is the shop over the 15 minutes after the repair:** the Stage L limits applied to the mean of the one-minute readings at minutes 2 to 15 (the first minute is the rollout). It is the same whether the player closes live or skips, and whenever they close.
+2. **The game takes it from `server/game/expected.ts`**, by node and action, so closing needs no reading to give it. The telemetry is held to the table by the tests (work below), not at closing. A node's repairs can be applied only once the node has its agreed verdicts.
+3. **No crash rule.** Restarts do not decide (as in Stage L), but become a fourth reading at closing, "Pods restarted", so the crashes behind a verdict show. A crash rule would turn the agreed Stable of `n-root` C and `n-DB` A into Partly stable and still flip 2 of 12.
+4. **Closing live also moves on to 15 minutes after the repair.** Close incident keeps Stage M's gate (the change in effect, 1 minute settled, early calls counted). Once it passes, the game writes the rest of the 15 minutes as history, as a skip does ("Fifteen minutes after your action…", about 25–40 s), and closes there. The readings and Grafana then show the same 15 minutes the verdict covers: after `n-root` C the player can see the crashes that start about 9 minutes after the repair. Live watching stays the way to see the repair take effect and to judge when it has settled; both ways then end on the same history, because each run's seed comes from the game and the step.
+   - Not chosen, the version with no wait: give the table's verdict at once, with readings "since your action" and the line *"The verdict covers the 15 minutes after your action, not only what you watched."* For the leak repairs the readings would then contradict the verdict (`n-D` C at minute 3: 0% failing, verdict Still failing).
+5. **Readings at closing** are means over minutes 2–15 of the 15-minute history: failing (provider errors aside), checkout p95, checkouts rejected, pods restarted. The heading says "The 15 minutes after your action". If they cannot be read, the verdict still shows and the readings say *Not available*.
+6. **The reviews** recover when the agreed verdict is Stable: while watching live once the incident has settled, and in the story 3 minutes after the repair (as a skip does now). The shop goes on following the telemetry (Stage O).
+7. **`n-DC` A is Still failing.** Over the 15 minutes it fails 17–52% of checkouts with 4–8 restarts; only seed 7 stays just under 20% without slowness (Partly stable), so 3 of the 4 seeds read Still failing.
+
+What this changes for players: a repair that holds for a few minutes and then crashes again reads the same whether the player closed at minute 2 or skipped. Closing live takes about 30 s longer than now (with rule 4).
+
+#### Work
+
+- [x] **Window reading:** `readWindow(metrics, runId, appliedAtMs)` in `health.ts`: the mean of the one-minute readings at minutes 2–15 after the repair, and the restarts over them. Check that one 14-minute query gives the same verdicts on the 12 repairs and 4 seeds; use it if it does (fewer queries), otherwise the mean.
+- [x] **Game server:** closing takes its verdict from `expected.ts`; a closure keeps the window reading; Close incident, once its gate passes, writes the rest of the 15 minutes as a skip does (rule 4); the reviews follow the agreed verdict (rule 6); a node without agreed verdicts offers no repair.
+- [x] **Lab:** the closing bar's heading and status line say the verdict covers the 15 minutes after the action; the fourth reading, "Pods restarted". Texts in `src/data/`.
+- [x] **Checks:**
+  - `npm run test:paths` measures the 15-minute verdict on every route's history, for both ways of closing, and fails when it differs from `expected.ts`; with `PATHS_SEEDS` it does the same for other seeds.
+  - `npm run sim:verdicts -- --skip` compares the window verdict with the table on the running stack.
+  - A test that the verdict does not depend on when the player closes: on the built repairs, closing live at minutes 2, 4 and 7 gives the same closure.
+- [x] **The other 72 verdicts:** measure all 84 repairs offline with the window and 4 seeds (no lab services needed) and replace the proposals in `proposed-verdicts.md`, which come from Stage K's 2-minute windows. Each repair whose seeds disagree is flagged; they are agreed with each branch.
+- [x] **Plan and docs:** Stage M's rule 6, Stage S's "What it changes" and `CLAUDE.md`'s closing summary say the verdict covers the 15 minutes.
+
+**Result (2026-12-01):**
+- One 14-minute query against the mean of the 14 one-minute readings: 1 of 48 (12 repairs × 4 seeds) differs, so the mean is used (`readWindow`).
+- `npm test`: 343 passed. `npm run test:paths`: 32 checks pass for each of the seeds 42, 7, 42-2 and 42-5 (about 15 minutes per seed). Live closes at minutes 2 and 7 give the same readings as the skip.
+- The 72 other repairs re-measured with the window: the same split as before (17 S, 4 P, 51 F). Of the five repairs flagged earlier, four are settled (`n-D` C and A are F, `n-DB` A is S, `n-AD` B is P); only `n-DC` A depends on the seed, and rule 7 already makes it Still failing.
+- Browser: the overlay, the heading, the four readings and an early close that writes nothing all work. The check found that the lab gave up on a close after 20 s, while one that writes history takes longer; `closeIncident` now waits as long as a start does.
+
+**Done when:** each of the 12 built repairs gets its agreed verdict both ways, at whatever moment it is closed and with each of the four seeds; `npm run test:paths` checks it; and the built path is played in the browser once live and once skipped.
 
 ## Afterwards
 

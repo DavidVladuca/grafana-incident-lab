@@ -1,9 +1,10 @@
-// When can an incident be closed, and with what verdict? The change must be in effect and the shop must have looked the
-// same for a while; after a longest wait it can be closed whatever the signals do, so no game gets stuck.
-// Rules: docs/plans/step-5-all-paths.md, Stage M.
+// When can an incident be closed? The change must be in effect and the shop must have looked the same for a while; after
+// a longest wait it can be closed whatever the signals do, so no game gets stuck. The verdict it closes with is not read
+// at that moment: it covers the 15 minutes after the repair (expected.ts), and the readings shown with it are those of
+// the same 15 minutes. Rules: docs/plans/step-5-all-paths.md, Stages M and V.
 import type { HealthReading } from '../../src/game/session.ts';
 import { inEffect, type Change, type Sources } from './effects.ts';
-import { readHealth, verdictOf, type Health, type HealthVerdict } from './health.ts';
+import { NO_HEALTH, readHealth, readWindow, verdictOf, type Health, type HealthVerdict } from './health.ts';
 
 /** How long the change must have been in effect, with the same verdict and no container restart. */
 export const SETTLE_SEC = 60;
@@ -64,23 +65,24 @@ export async function assessClosing(sources: Sources, change: Change, nowMs: num
   return { settled, canClose: settled || overdue, waiting, health, verdict };
 }
 
-/** How often, and how many times, a skip reads the new history before it closes the incident with what it shows. */
-export const SKIP_READ_EVERY_MS = 5_000;
-export const SKIP_READS = 9;
+/** How often, and how many times, a newly written history is read until its last minute has arrived. */
+export const WRITTEN_READ_EVERY_MS = 5_000;
+export const WRITTEN_READS = 9;
 /** After a new history, its newest samples may still be on their way to the stores. */
 export const INGEST_MS = 10_000;
 
 /**
- * Reads a skipped incident from its new history, whose repair lies well back, until it has settled; after a while,
- * whatever it shows then. null: the telemetry could never be read.
+ * The 15 minutes after a repair, from a history just written. After a while it returns what could be read, or an empty
+ * reading when the telemetry never answered: closing does not depend on it.
  */
-export async function assessSkipped(sources: Sources, change: Change, now: () => number, sleep: (ms: number) => Promise<void>): Promise<ClosingState | null> {
+export async function readWritten(metrics: Sources['metrics'], runId: string, appliedAtMs: number, sleep: (ms: number) => Promise<void>): Promise<Health> {
   await sleep(INGEST_MS);
-  let state: ClosingState | null = null;
+  let latest = NO_HEALTH;
   for (let read = 1; ; read++) {
-    state = await assessClosing(sources, change, now() - INGEST_MS).catch((error: unknown) => (console.error(error), state));
-    if ((state?.settled && state.verdict) || read === SKIP_READS) return state;
-    await sleep(SKIP_READ_EVERY_MS);
+    const reading = await readWindow(metrics, runId, appliedAtMs).catch((error: unknown) => (console.error(error), null));
+    if (reading) latest = reading.health;
+    if (reading?.complete || read === WRITTEN_READS) return latest;
+    await sleep(WRITTEN_READ_EVERY_MS);
   }
 }
 
@@ -90,7 +92,7 @@ function percent(share: number): string {
 }
 
 /** The numbers behind a verdict, as the player reads them at closing. */
-export function readingsOf({ failedCheckouts, serverErrors, checkoutSec, providerSec, rejectedCheckouts }: Health): HealthReading[] {
+export function readingsOf({ failedCheckouts, serverErrors, checkoutSec, providerSec, rejectedCheckouts, restarts }: Health): HealthReading[] {
   const NONE = 'Not available';
   const failing = failedCheckouts === null || serverErrors === null ? null : Math.max(failedCheckouts, serverErrors);
   // A slow payment provider explains a slow checkout, so it is named when it is slow.
@@ -99,5 +101,6 @@ export function readingsOf({ failedCheckouts, serverErrors, checkoutSec, provide
     { label: 'Failing, provider errors aside', value: failing === null ? NONE : percent(failing) },
     { label: 'Checkout latency, p95', value: checkoutSec === null ? NONE : `${checkoutSec.toFixed(1)} s${provider}` },
     { label: 'Checkouts rejected', value: rejectedCheckouts === null ? NONE : percent(rejectedCheckouts) },
+    { label: 'Pods restarted', value: restarts === null ? NONE : String(Math.round(restarts)) },
   ];
 }

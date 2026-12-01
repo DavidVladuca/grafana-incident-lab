@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, Minus, Plus, RotateCcw, SearchX, ShieldCheck, ShoppingCart, Truck } from 'lucide-react';
+import { ArrowLeft, Check, Loader2, Minus, Plus, RotateCcw, SearchX, ShieldCheck, ShoppingCart, Truck } from 'lucide-react';
 import { CATEGORY_LABEL, COLLECTIONS, FREE_SHIPPING_THRESHOLD, type CategoryId } from '../../data/shop';
-import { fetchProduct, fetchProducts, type ProductQuery } from '../api';
+import { addToCart, fetchProduct, fetchProducts, type ProductQuery } from '../api';
 import { EmptyState, money, ProductCard, ProductGridSkeleton, RequestView, Stars, useFlash, WishButton } from '../components';
 import { Link, navigate, type Route } from '../router';
 import { actions } from '../store';
@@ -128,6 +128,8 @@ export function ProductPage({ slug }: { slug: string }) {
   const [qty, setQty] = useState(1);
   const [sizeError, setSizeError] = useState(false);
   const [added, flash] = useFlash(2200);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
 
   return (
     <section className="section">
@@ -137,13 +139,23 @@ export function ProductPage({ slug }: { slug: string }) {
       <RequestView state={state} onRetry={reload}>
         {(p) => {
           const chosen = size ?? (p.sizes.length === 1 ? p.sizes[0] : null);
-          const add = () => {
+          const add = async () => {
+            if (adding) return;
             if (!chosen) {
               setSizeError(true);
               return;
             }
-            actions.addToCart(p.id, chosen, qty);
-            flash();
+            setAdding(true);
+            setAddError(null);
+            try {
+              await addToCart();
+              actions.addToCart(p.id, chosen, qty);
+              flash();
+            } catch (err) {
+              setAddError(err instanceof Error ? err.message : 'We could not add this to your cart');
+            } finally {
+              setAdding(false);
+            }
           };
           return (
             <div className="pdp">
@@ -200,12 +212,17 @@ export function ProductPage({ slug }: { slug: string }) {
                       <Plus size={15} />
                     </button>
                   </div>
-                  <button className="btn btn--primary btn--lg grow" onClick={add}>
-                    {added ? <Check size={18} /> : <ShoppingCart size={18} />}
-                    {added ? 'Added to cart' : 'Add to cart'}
+                  <button className="btn btn--primary btn--lg grow" onClick={add} aria-disabled={adding}>
+                    {adding ? <Loader2 className="spin" size={18} /> : added ? <Check size={18} /> : <ShoppingCart size={18} />}
+                    {adding ? 'Adding…' : added ? 'Added to cart' : 'Add to cart'}
                   </button>
                   <WishButton productId={p.id} className="wish--lg" />
                 </div>
+                {addError && (
+                  <p className="field-error" role="alert">
+                    {addError}. Please try again.
+                  </p>
+                )}
                 {added && (
                   <div className="added-bar">
                     <span>

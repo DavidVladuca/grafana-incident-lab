@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Clock, FastForward } from 'lucide-react';
-import { healthVerdictNames } from '../data/verdicts';
+import { closedText, healthVerdictNames } from '../data/verdicts';
 import { EARLY_CALL_PAUSE_SEC, type Outcome, type Recovery } from '../game/session';
 import { NotYetPopover } from './NotYetPopover';
 
@@ -54,7 +54,7 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onS
   const [dismissed, setDismissed] = useState<string[] | null>(null);
   const open = early && dismissed !== unsettled;
 
-  const verdict = outcome ? (outcome.verdict ?? 'unknown') : null;
+  const verdict = outcome?.verdict ?? null;
   let label = 'Close incident';
   if (outcome) label = outcome.next ? 'Continue' : 'Finish';
   else if (busy) label = 'Checking…';
@@ -70,7 +70,7 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onS
             <span className="status__error">{error}</span>
           ) : verdict ? (
             <>
-              The shop, as customers see it: <strong className="status__verdict">{healthVerdictNames[verdict]}</strong>.
+              {closedText.verdict}: <strong className="status__verdict">{healthVerdictNames[verdict]}</strong>.
             </>
           ) : (
             <div className="status__stack">
@@ -88,7 +88,7 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onS
       <span className="remediation__sep remediation__sep--left" />
 
       <div className="remediation__choose">
-        <h3 className="remediation__heading">{outcome ? (outcome.how === 'skipped' ? '15 minutes after your action' : 'When it was closed') : `Applied: ${action}`}</h3>
+        <h3 className="remediation__heading">{outcome ? closedText.readings : `Applied: ${action}`}</h3>
         <ul className="checks">
           {outcome
             ? outcome.readings.map((reading) => (
