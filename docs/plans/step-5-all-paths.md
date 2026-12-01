@@ -216,6 +216,10 @@ Result: `npm run sim:verdicts -- --skip` gave all 12 their agreed verdicts, each
 
 Known limit: a skipped history always holds 6 minutes of the incident before the repair, so a skipped incident's failed requests do not depend on how fast the player was (a live one's do), and on Incident 3 those 6 minutes are most of the total. Nothing is scored on it.
 
+Fixed after a review the same day:
+- **Loki dropped logs during skips.** A history written in seconds went over Loki's 4 MB message limit and its intake limits (4 MB/s, 3 MB/s per stream): 2,906 lines were rejected as rate-limited and 5 batches were lost, all while skipping in a game. Loki's limits are raised (`server/observability/loki/config.yaml`) and the collector sends logs in batches of at most 4,000 lines. Checked: an Incident 3 skip with action B stored all 67,014 log lines and every sampled trace, and two such skips back to back through the lab's generator lost nothing.
+- **Grafana had 512 MB and used about 420.** It has 1 GB now.
+
 ### Stage N — Follow the tree (Opus)
 
 - [x] The saved game keeps the design node it is at; the fixed path in `server/game/path.ts` goes.
@@ -236,12 +240,21 @@ Result:
 - [ ] The shop in the lab takes failures and delay from the health snapshot of the live run, through the game server, so it changes at once after a skip.
 - [ ] The fixed failure settings per incident in `src/sim/state.ts` go.
 
+Open, from the review on 2026-12-01:
+- **One reading for both.** While an incident settles, every 3-second poll of the lab already runs about 34 queries for the closing rules. The shop must reuse that reading, not ask again, or the load doubles with each open tab.
+- **The reading is too coarse for the shop.** It has failed checkouts and the server error share of all requests, not errors per page. Showing "browsing works, checkout fails" apart from "everything fails" needs errors by route.
+
 **Done when:** the shop behaves as Grafana shows for all 12 built actions.
 
 ### Stage P — All-paths test (Sonnet)
 
 - [ ] An automatic check, on simulated time, that every available action applies, settles and gets a verdict, and that no route gets stuck.
 - [ ] It builds each route the way Stage S's skips do, incident by incident, so it tests the histories a player actually gets.
+
+Open, from the review on 2026-12-01:
+- **More seeds.** The verdicts were checked with seeds 42 and 7, but a game's later runs use `42-1`, `42-2` and so on. Try several seeds per action, because some verdicts sit close to their limits.
+- **Expected verdicts for the other 72 actions.** Only the 12 built ones are agreed. Proposal: derive them from the Stage K measurements with the Stage L rules, then review them in one go.
+- **The generator container (256 MB) under the heaviest histories.** Branch C's crash loops reach about 4,000 requests per second; try them in the container before building that branch.
 
 **Done when:** it covers the built actions and grows with each new branch.
 
@@ -250,7 +263,10 @@ Result:
 1. Branches one at a time (Sonnet), starting with **B at Incident 1**. Open, from Stage K:
    - **Branch C** falls into a permanent crash loop in Incidents 2 and 3 (94–100% errors) whatever the player does, which hides the Incident 3 lesson: live, the convoy traces appear only in the first 4 minutes, before the crash loop. Proposal: stagger restarts in the simulator, as Kubernetes backs off a crashing pod, so the shop limps instead of dying.
    - **`n-BD` A**, the correct Incident 3 answer, stays failing because of the earlier 15 s SQL timeout and immediate retries.
-2. The four optional in-between incidents.
+   Open, from the review on 2026-12-01:
+   - **Feedback is the bulk of each branch.** Every new incident node needs a text for each report it can get. The 16 Incident 3 nodes share one correct answer, so a shared base with small additions per node would save most of it. Add a test that every playable node has complete feedback; today a missing text shows only when a player reports it.
+   - **Write the story timing rules down where stories are written:** every incident opens 6 minutes old, and a skipped incident's history always holds 6 minutes of it before the repair.
+2. The four optional in-between incidents. The game's model (`server/game/path.ts`) has no place for them yet, and the result page says "All three incidents".
 3. System Health Score, **Guide** and **Help**. The final page must explain endings like `n-BD` A, say that Incident 3 action B was better than D although both read Still failing, and show the tier apart from what the player saw: Degraded endings range from 5% to 91% of checkouts failing.
 
 ## Working rules

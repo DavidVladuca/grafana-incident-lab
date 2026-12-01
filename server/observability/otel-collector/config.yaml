@@ -16,6 +16,10 @@ processors:
     limit_mib: 384
     spike_limit_mib: 96
   batch: {}
+  # Log batches stay well under Loki's message limit, however fast a time skip writes them.
+  batch/logs:
+    send_batch_size: 2000
+    send_batch_max_size: 4000
 
 exporters:
   otlp_http/prometheus:
@@ -49,7 +53,7 @@ service:
       exporters: [otlp_http/prometheus]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, batch/logs]
       exporters: [otlp_http/loki]
     traces:
       receivers: [otlp]

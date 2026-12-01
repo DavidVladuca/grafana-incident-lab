@@ -85,7 +85,8 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
-    mem_limit: 512m
+    # Four player dashboards with live refresh sat at about 420 MB of 512.
+    mem_limit: 1g
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
       interval: 5s

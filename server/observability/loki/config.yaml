@@ -3,6 +3,10 @@ auth_enabled: false
 server:
   http_listen_port: 3100
   grpc_listen_port: 9096
+  # A time skip writes up to 25 minutes of logs in about 20 seconds; with the 4 MB default, the distributor's batches to
+  # the ingester were refused ("received message larger than max") and lost.
+  grpc_server_max_recv_msg_size: 33554432
+  grpc_server_max_send_msg_size: 33554432
 
 common:
   instance_addr: 127.0.0.1
@@ -29,6 +33,12 @@ schema_config:
 limits_config:
   allow_structured_metadata: true
   retention_period: 48h
+  # The same bursts went over the default intake limits (4 MB/s, and 3 MB/s per stream); Loki dropped the lines as
+  # rate_limited (loki_discarded_samples_total).
+  ingestion_rate_mb: 64
+  ingestion_burst_size_mb: 128
+  per_stream_rate_limit: 32MB
+  per_stream_rate_limit_burst: 64MB
   # Unordered writes are on by default, so backdated logs from the generator are accepted.
   otlp_config:
     resource_attributes:
