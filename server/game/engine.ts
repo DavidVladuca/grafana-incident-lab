@@ -1,15 +1,16 @@
 // Runs a game: which incident is open, what the player has reported, which repair was applied, and the changes this
 // makes to the running simulation. Per incident: investigating -> (correct report) choosing -> (repair) recovering ->
-// (marked as resolved, and the metrics agree) resolved -> (continue) the next incident; continuing after the last one
-// finishes the game.
+// (closed, once the change is in effect and the signals have settled, or the longest wait is over) closed ->
+// (continue) the next incident; continuing after the last one finishes the game.
 import type { DiagnosisFeedback } from '../../src/game/diagnose.ts';
-import { EARLY_CALL_PAUSE_SEC, type ActionResponse, type Debrief, type Game, type GameResponse, type Incident, type ResolveResponse, type SimulationStatus } from '../../src/game/session.ts';
-import { stories } from './content.ts';
+import { EARLY_CALL_PAUSE_SEC, type ActionResponse, type CloseResponse, type Debrief, type Game, type GameResponse, type Incident, type SimulationStatus } from '../../src/game/session.ts';
+import { assessClosing, readingsOf, WAITING, type ClosingState } from './closing.ts';
+import { stories, watchOf } from './content.ts';
 import { debriefOf } from './debrief.ts';
+import type { Change } from './effects.ts';
 import { createGrader } from './grade.ts';
 import type { Metrics } from './metrics.ts';
 import { BUILT_ACTION, PATH, readDesign, repair } from './path.ts';
-import { recoveryOf, WINDOW_SEC, type Assessment } from './recovery.ts';
 import type { Simulator } from './simulator.ts';
 import type { SavedGame, Store } from './store.ts';
 
@@ -18,8 +19,6 @@ import type { SavedGame, Store } from './store.ts';
  * have run out of memory once, so a player who is quick finds the evidence there (test/lab/game.test.ts checks it).
  */
 export const GAME_RUN = { seed: 42, backfillMinutes: 20, leadMinutes: 6 };
-
-const TOO_SOON = 'The change has only just been applied. Give the signals a moment.';
 
 /** A request the game refuses; `status` is the HTTP status to answer with. */
 export class GameError extends Error {
@@ -35,11 +34,14 @@ export interface GameOptions {
   designFile: string;
   simulator: Simulator;
   metrics: Metrics;
+  /** The logs store, which holds the Kubernetes events. */
+  events: Metrics;
   store: Store;
   now?: () => number;
 }
 
-export function createGame({ designFile, simulator, metrics, store, now = Date.now }: GameOptions) {
+export function createGame({ designFile, simulator, metrics, events, store, now = Date.now }: GameOptions) {
+  const sources = { metrics, events };
   let saved = store.load();
   let busy = false;
   /** The result of the finished game, kept once it is complete. */
@@ -100,31 +102,46 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
   }
 
   const repairOf = (game: SavedGame) => game.repairs.find((r) => r.incidentId === PATH[game.step].incidentId);
+  const closureOf = (game: SavedGame) => game.closures.find((c) => c.incidentId === PATH[game.step].incidentId);
+  const recoveryOf = (game: SavedGame) => game.recoveries.find((r) => r.incidentId === PATH[game.step].incidentId);
 
-  /** The recovery conditions of the open incident, for the repair that was applied. */
-  function recovery(game: SavedGame) {
-    const step = PATH[game.step];
-    const { state } = repair(readDesign(designFile), step, repairOf(game)!.action);
-    return recoveryOf(step.incidentId, game.runId, state);
+  /** The repair applied to the open incident, as a change of the system. */
+  function change(game: SavedGame): Change {
+    const { fromNode, toNode, atMs } = repairOf(game)!;
+    const { states } = readDesign(designFile).designMeta;
+    return { runId: game.runId, prev: states[fromNode], next: states[toNode], appliedAtMs: atMs };
   }
 
-  async function assess(game: SavedGame): Promise<Assessment> {
-    // The conditions look back over a window; until it lies wholly after the repair, it says nothing about it.
-    if (now() - repairOf(game)!.atMs < WINDOW_SEC * 1000) return { recovered: false, unsettled: [TOO_SOON] };
-    return recovery(game).assess(metrics);
+  const assess = (game: SavedGame): Promise<ClosingState> => assessClosing(sources, change(game), now());
+
+  /** The game with its shop working again from now: once, and only for a Stable shop. */
+  function withRecovery(game: SavedGame, verdict: ClosingState['verdict']): SavedGame {
+    if (verdict !== 'stable' || recoveryOf(game)) return game;
+    return { ...game, recoveries: [...game.recoveries, { incidentId: PATH[game.step].incidentId, atMs: now() }] };
+  }
+
+  /** Customers notice the recovery when it happens, whether or not the player has closed the incident. */
+  async function noticeRecovery(game: SavedGame): Promise<void> {
+    if (recoveryOf(game)) return;
+    const state = await assess(game).catch(() => null);
+    // Something else may have changed the game while the metrics were read.
+    if (state?.settled && saved === game) {
+      const next = withRecovery(game, state.verdict);
+      if (next !== game) save(next);
+    }
   }
 
   function story(game: SavedGame): Incident {
-    const { title, summary, impact, affects, reportedBeforeSec, reviews, reviewsAfterRepair } = stories[PATH[game.step].incidentId];
+    const { title, summary, impact, affects, reportedBeforeSec, reviews, reviewsAfterRecovery } = stories[PATH[game.step].incidentId];
     const openedAtMs = game.openedAtMs[game.step];
     const openSec = (now() - openedAtMs) / 1000;
     const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
-    // The repair ends the complaints; other reviews follow it.
-    const applied = repairOf(game);
-    const repairedSec = applied ? (applied.atMs - openedAtMs) / 1000 : Infinity;
+    // The complaints go on until the shop works again; other reviews follow that.
+    const recovered = recoveryOf(game);
+    const recoveredSec = recovered ? (recovered.atMs - openedAtMs) / 1000 : Infinity;
     const arrived = [
-      ...reviews.filter((r) => r.atSec <= repairedSec),
-      ...(applied ? reviewsAfterRepair.map((r) => ({ ...r, atSec: repairedSec + r.atSec })) : []),
+      ...reviews.filter((r) => r.atSec <= recoveredSec),
+      ...(recovered ? reviewsAfterRecovery.map((r) => ({ ...r, atSec: recoveredSec + r.atSec })) : []),
     ];
     return {
       title,
@@ -147,7 +164,7 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
     return debrief;
   }
 
-  function present(game: SavedGame, simulation: SimulationStatus, mended: boolean, debrief: Debrief | null): Game {
+  function present(game: SavedGame, simulation: SimulationStatus, debrief: Debrief | null): Game {
     const { incidentId } = PATH[game.step];
     const options = game.phase === 'investigating' ? null : listed(game);
     const applied = repairOf(game);
@@ -158,7 +175,7 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
       reports.delete(diagnosisId);
       reports.set(diagnosisId, { diagnosisId, verdict });
     }
-    const resolved = game.phase === 'resolved' || game.phase === 'finished';
+    const closure = closureOf(game);
     return {
       runId: game.runId,
       incidentId,
@@ -169,23 +186,23 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
       reports: [...reports.values()],
       options: options && options.map(({ id, title, description }) => ({ id, title, description })),
       appliedOptionId: options?.find((o) => o.action === applied?.action)?.id ?? null,
-      recovery: game.phase === 'recovering' || game.phase === 'resolved' ? stories[incidentId].recovery : null,
-      outcome: game.phase === 'resolved' ? { proof: recovery(game).proof, next: stories[incidentId].next } : null,
-      mended: resolved || mended,
+      recovery: game.phase === 'recovering' || game.phase === 'closed' ? watchOf(incidentId, change(game).prev, change(game).next) : null,
+      outcome: game.phase === 'closed' && closure ? { verdict: closure.verdict, readings: readingsOf(closure.health), next: stories[incidentId].next } : null,
+      mended: !!recoveryOf(game),
       debrief,
       simulation,
     };
   }
 
   async function view(): Promise<GameResponse> {
-    const game = saved;
-    if (!game) return { game: null };
-    const simulation = await simulationStatus(game);
-    // Customers notice the recovery when it happens, whether or not the player has called it.
-    const mended =
-      game.phase === 'recovering' && simulation === 'ok' && (await assess(game).then((a) => a.recovered, () => false));
+    const asked = saved;
+    if (!asked) return { game: null };
+    const simulation = await simulationStatus(asked);
+    if (asked.phase === 'recovering' && simulation === 'ok') await noticeRecovery(asked);
+    // The game may have changed meanwhile; what is shown is what is saved now.
+    const game = saved!;
     const debrief = game.phase === 'finished' ? await result(game) : null;
-    return { game: present(game, simulation, mended, debrief) };
+    return { game: present(game, game.runId === asked.runId ? simulation : await simulationStatus(game), debrief) };
   }
 
   return {
@@ -199,8 +216,8 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
         const runId = await simulate(() => simulator.startRun({ ...GAME_RUN, state, scenario: first.scenario }));
         const atMs = now();
         save({
-          version: 3, runId, startedAtMs: atMs, step: 0, phase: 'investigating', openedAtMs: [atMs], finishedAtMs: null,
-          reports: [], repairs: [], earlyCalls: [], resolutions: [],
+          version: 4, runId, startedAtMs: atMs, step: 0, phase: 'investigating', openedAtMs: [atMs], finishedAtMs: null,
+          reports: [], repairs: [], earlyCalls: [], recoveries: [], closures: [],
         });
         return view();
       }),
@@ -241,33 +258,38 @@ export function createGame({ designFile, simulator, metrics, store, now = Date.n
         return { applied: true, ...(await view()) };
       }),
 
-    /** The player says the incident is over. The metrics decide; saying so too early is counted, once per pause. */
-    resolve: (): Promise<ResolveResponse> =>
+    /** The player closes the incident. The telemetry says whether it can be; trying too early is counted, once per pause. */
+    close: (): Promise<CloseResponse> =>
       exclusively(async () => {
-        const game = requireGame();
-        if (game.phase !== 'recovering') throw new GameError(409, 'There is nothing to mark as resolved now.');
-        await requireSimulation(game);
-        let assessment: Assessment;
+        const asked = requireGame();
+        if (asked.phase !== 'recovering') throw new GameError(409, 'There is no incident to close now.');
+        await requireSimulation(asked);
+        let state: ClosingState;
         try {
-          assessment = await assess(game);
+          state = await assess(asked);
         } catch (error) {
           console.error(error);
           throw new GameError(502, 'The metrics cannot be read. Check that the lab services are running, then try again.');
         }
+        // Looking at the game may have recorded the recovery meanwhile.
+        const game = requireGame();
         const call = { incidentId: PATH[game.step].incidentId, atMs: now() };
         const last = game.earlyCalls[game.earlyCalls.length - 1];
-        if (assessment.recovered) save({ ...game, phase: 'resolved', resolutions: [...game.resolutions, call] });
-        else if (last?.incidentId !== call.incidentId || call.atMs - last.atMs >= EARLY_CALL_PAUSE_SEC * 1000) {
+        if (state.canClose) {
+          const closure = { ...call, verdict: state.verdict, health: state.health };
+          save({ ...withRecovery(game, state.verdict), phase: 'closed', closures: [...game.closures, closure] });
+        } else if (last?.incidentId !== call.incidentId || call.atMs - last.atMs >= EARLY_CALL_PAUSE_SEC * 1000) {
           save({ ...game, earlyCalls: [...game.earlyCalls, call] });
         }
-        return { resolved: assessment.recovered, unsettled: assessment.unsettled, ...(await view()) };
+        const unsettled = state.canClose ? [] : [WAITING[state.waiting!]];
+        return { closed: state.canClose, unsettled, ...(await view()) };
       }),
 
-    /** From a resolved incident: opens the next one, or finishes the game after the last one. */
+    /** From a closed incident: opens the next one, or finishes the game after the last one. */
     proceed: (): Promise<GameResponse> =>
       exclusively(async () => {
         const game = requireGame();
-        if (game.phase !== 'resolved') throw new GameError(409, 'The incident is not resolved yet.');
+        if (game.phase !== 'closed') throw new GameError(409, 'The incident is not closed yet.');
         const next = PATH[game.step + 1];
         if (next) {
           await requireSimulation(game);

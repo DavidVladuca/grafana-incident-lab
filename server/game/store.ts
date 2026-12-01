@@ -1,11 +1,12 @@
 // The game in progress, saved to a file so that a restart of the dev server does not lose the player's place.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { Verdict } from '../../src/game/diagnose.ts';
-import type { GamePhase } from '../../src/game/session.ts';
+import type { GamePhase, HealthVerdict } from '../../src/game/session.ts';
+import type { Health } from './health.ts';
 import { PATH, type Action } from './path.ts';
 
 export interface SavedGame {
-  version: 3;
+  version: 4;
   runId: string;
   startedAtMs: number;
   /** Index into PATH. */
@@ -17,10 +18,12 @@ export interface SavedGame {
   /** Everything the player did, for the end screen. */
   reports: { incidentId: string; diagnosisId: string; verdict: Verdict; atMs: number }[];
   repairs: { incidentId: string; action: Action; fromNode: string; toNode: string; atMs: number }[];
-  /** Times the player marked an incident as resolved before it was. */
+  /** Times the player tried to close an incident before it could be. */
   earlyCalls: { incidentId: string; atMs: number }[];
-  /** When each incident was confirmed as resolved. */
-  resolutions: { incidentId: string; atMs: number }[];
+  /** When the shop was first seen to work again after a repair, for the incidents where it did. */
+  recoveries: { incidentId: string; atMs: number }[];
+  /** When each incident was closed, with the verdict on the shop and the reading behind it. */
+  closures: { incidentId: string; atMs: number; verdict: HealthVerdict | null; health: Health }[];
 }
 
 export interface Store {
@@ -28,19 +31,19 @@ export interface Store {
   save(game: SavedGame): void;
 }
 
-const PHASES: GamePhase[] = ['investigating', 'choosing', 'recovering', 'resolved', 'finished'];
+const PHASES: GamePhase[] = ['investigating', 'choosing', 'recovering', 'closed', 'finished'];
 
 function isSavedGame(value: unknown): value is SavedGame {
   const g = value as Partial<SavedGame> | null;
   return (
     !!g &&
-    g.version === 3 &&
+    g.version === 4 &&
     typeof g.runId === 'string' &&
     Number.isInteger(g.step) &&
     g.step! >= 0 &&
     g.step! < PATH.length &&
     PHASES.includes(g.phase!) &&
-    [g.openedAtMs, g.reports, g.repairs, g.earlyCalls, g.resolutions].every(Array.isArray) &&
+    [g.openedAtMs, g.reports, g.repairs, g.earlyCalls, g.recoveries, g.closures].every(Array.isArray) &&
     g.openedAtMs!.length === g.step! + 1
   );
 }

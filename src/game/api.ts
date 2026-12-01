@@ -1,5 +1,5 @@
 // Requests to the game server. A refusal carries a message written for the player.
-import type { ActionResponse, GameResponse, ResolveResponse } from './session';
+import type { ActionResponse, CloseResponse, GameResponse } from './session';
 
 const TIMEOUT_MS = 5000;
 /** Changing the simulation can take the game server a little longer. */
@@ -26,6 +26,6 @@ export const startGame = () => request<GameResponse>('/start', {}, START_TIMEOUT
 
 export const applyAction = (optionId: string) => request<ActionResponse>('/action', { optionId }, CHANGE_TIMEOUT_MS);
 
-export const callResolved = () => request<ResolveResponse>('/resolve', {}, CHANGE_TIMEOUT_MS);
+export const closeIncident = () => request<CloseResponse>('/close', {}, CHANGE_TIMEOUT_MS);
 
 export const continueGame = () => request<GameResponse>('/continue', {}, CHANGE_TIMEOUT_MS);

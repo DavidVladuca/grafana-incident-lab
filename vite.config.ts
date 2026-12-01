@@ -5,10 +5,11 @@ import { gameServer } from './server/game/plugin.ts';
 
 export default defineConfig(({ mode }) => {
   // Ports of the local services, from server/.env when it sets them. Restart the dev server after changing them.
-  const env = loadEnv(mode, resolve(__dirname, 'server'), ['GRAFANA_PORT', 'SIM_PORT', 'PROMETHEUS_PORT']);
+  const env = loadEnv(mode, resolve(__dirname, 'server'), ['GRAFANA_PORT', 'SIM_PORT', 'PROMETHEUS_PORT', 'LOKI_PORT']);
   const grafanaPort = env.GRAFANA_PORT || '3000';
   const simPort = env.SIM_PORT || '4400';
   const prometheusPort = env.PROMETHEUS_PORT || '9090';
+  const lokiPort = env.LOKI_PORT || '3100';
 
   return {
     // gameServer runs the game: it grades reported problems (src/game/diagnose.ts) and drives the simulation.
@@ -19,6 +20,7 @@ export default defineConfig(({ mode }) => {
         saveFile: resolve(__dirname, 'server/game/.state.json'),
         simulatorUrl: `http://127.0.0.1:${simPort}`,
         metricsUrl: `http://127.0.0.1:${prometheusPort}`,
+        logsUrl: `http://127.0.0.1:${lokiPort}`,
       }),
     ],
     define: {

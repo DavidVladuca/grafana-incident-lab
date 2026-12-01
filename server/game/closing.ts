@@ -1,0 +1,83 @@
+// When can an incident be closed, and with what verdict? The change must be in effect and the shop must have looked the
+// same for a while; after a longest wait it can be closed whatever the signals do, so no game gets stuck.
+// Rules: docs/plans/step-5-all-paths.md, Stage M.
+import type { HealthReading } from '../../src/game/session.ts';
+import { inEffect, type Change, type Sources } from './effects.ts';
+import { readHealth, verdictOf, type Health, type HealthVerdict } from './health.ts';
+
+/** How long the change must have been in effect, with the same verdict and no container restart. */
+export const SETTLE_SEC = 60;
+/** The verdict is read this often over that time. */
+export const SAMPLE_SEC = 30;
+/** After this long the incident can be closed whatever the signals do: the design's verification window. */
+export const MAX_WAIT_SEC = 7 * 60;
+
+/** Why an incident cannot be closed yet. Neither says anything about the verdict. */
+export const WAITING = {
+  'taking-effect': 'The change is still taking effect.',
+  changing: 'The signals are still changing.',
+} as const;
+
+export interface ClosingState {
+  /** The change is in effect and the signals have settled. */
+  settled: boolean;
+  canClose: boolean;
+  /** Why it has not settled; null once it has. */
+  waiting: keyof typeof WAITING | null;
+  /** The shop now, and the verdict on it. */
+  health: Health;
+  verdict: HealthVerdict | null;
+}
+
+const restartsQuery = (runId: string) => {
+  const series = `k8s_container_restarts{job="wintergear/shop-api",lab_run_id="${runId}"}[${SETTLE_SEC}s]`;
+  return `sum(max_over_time(${series}) - min_over_time(${series})) or vector(0)`;
+};
+
+/** Settled: the change was in effect, the verdict the same and nothing restarted, all through the settle time. */
+async function settling(sources: Sources, change: Change, nowMs: number, verdict: HealthVerdict | null): Promise<ClosingState['waiting']> {
+  if (!(await inEffect(sources, change, nowMs))) return 'taking-effect';
+  if (verdict === null || nowMs - change.appliedAtMs < SETTLE_SEC * 1000) return 'changing';
+  if ((await sources.metrics.query(restartsQuery(change.runId), nowMs)) !== 0) return 'changing';
+  for (let ago = SETTLE_SEC; ago > 0; ago -= SAMPLE_SEC) {
+    const atMs = nowMs - ago * 1000;
+    if (!(await inEffect(sources, change, atMs))) return 'changing';
+    if (verdictOf(await readHealth(sources.metrics, change.runId, atMs)) !== verdict) return 'changing';
+  }
+  return null;
+}
+
+/**
+ * Where the incident stands. Rejects when the telemetry cannot be read, except that after the longest wait only the
+ * reading of the shop now is needed: trouble telling whether it has settled must not keep the incident open.
+ */
+export async function assessClosing(sources: Sources, change: Change, nowMs: number): Promise<ClosingState> {
+  const health = await readHealth(sources.metrics, change.runId, nowMs);
+  const verdict = verdictOf(health);
+  const overdue = nowMs - change.appliedAtMs >= MAX_WAIT_SEC * 1000;
+  const waiting = await settling(sources, change, nowMs, verdict).catch((error: unknown) => {
+    if (!overdue) throw error;
+    console.error(error);
+    return 'changing' as const;
+  });
+  const settled = waiting === null;
+  return { settled, canClose: settled || overdue, waiting, health, verdict };
+}
+
+function percent(share: number): string {
+  const value = 100 * share;
+  return value > 0 && value < 0.1 ? 'under 0.1%' : `${value.toFixed(1)}%`;
+}
+
+/** The numbers behind a verdict, as the player reads them at closing. */
+export function readingsOf({ failedCheckouts, serverErrors, checkoutSec, providerSec, rejectedCheckouts }: Health): HealthReading[] {
+  const NONE = 'Not available';
+  const failing = failedCheckouts === null || serverErrors === null ? null : Math.max(failedCheckouts, serverErrors);
+  // A slow payment provider explains a slow checkout, so it is named when it is slow.
+  const provider = providerSec !== null && providerSec >= 1 ? ` (payment call ${providerSec.toFixed(1)} s)` : '';
+  return [
+    { label: 'Failing, provider errors aside', value: failing === null ? NONE : percent(failing) },
+    { label: 'Checkout latency, p95', value: checkoutSec === null ? NONE : `${checkoutSec.toFixed(1)} s${provider}` },
+    { label: 'Checkouts rejected', value: rejectedCheckouts === null ? NONE : percent(rejectedCheckouts) },
+  ];
+}

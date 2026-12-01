@@ -3,6 +3,7 @@ import { grafanaRunUrl } from '../game/services';
 import type { Debrief, IncidentDebrief } from '../game/session';
 import { LabLogo } from './LabLogo';
 import { verdictNames } from './ReportResult';
+import { healthVerdictNames } from '../data/verdicts';
 
 interface EndScreenProps {
   debrief: Debrief;
@@ -27,9 +28,11 @@ function IncidentCard({ index, incident }: { index: number; incident: IncidentDe
     ['Cause', incident.cause],
     ['Action', incident.action],
     ['Cause found after', duration(incident.toDiagnosisSec)],
-    ['Recovery confirmed after', duration(incident.toRecoverySec)],
+    ['Closed after', duration(incident.toCloseSec)],
     ['Early calls', number(incident.earlyCalls)],
     ['Failed requests', requestsText(incident.requests)],
+    ['Result at closing', healthVerdictNames[incident.verdict ?? 'unknown']],
+    ...incident.readings.map((r): [string, string] => [r.label, r.value]),
   ];
 
   return (
@@ -77,7 +80,7 @@ export function EndScreen({ debrief, onPlayAgain, starting, error }: EndScreenPr
   return (
     <main className="debrief">
       <div className="debrief__inner">
-        <h1 className="start__title">All three incidents resolved</h1>
+        <h1 className="start__title">All three incidents closed</h1>
 
         <dl className="debrief__totals">
           {totals.map(([name, value]) => (

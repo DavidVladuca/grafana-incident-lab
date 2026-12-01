@@ -1524,7 +1524,8 @@ button:focus-visible,
   --stage-off-text: #b9a3e8;
 }
 
-.remediation--resolved {
+/* A closed incident takes the colour of its verdict; green unless said otherwise. */
+.remediation--closed {
   --stage: #3fb950;
   --stage-btn: #238636;
   --stage-btn-hover: #1d7a30;
@@ -1533,7 +1534,38 @@ button:focus-visible,
   --stage-off-text: #8fbf9c;
 }
 
-:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .status__dot {
+.remediation--partly-stable {
+  --stage: #f0b429;
+  --stage-btn: #8a5d00;
+  --stage-btn-hover: #7a5200;
+  --stage-off: #33290f;
+  --stage-off-border: #50401a;
+  --stage-off-text: #d3b978;
+}
+
+.remediation--still-failing {
+  --stage: #f85149;
+  --stage-btn: #b62324;
+  --stage-btn-hover: #a11d1f;
+  --stage-off: #3a1d1d;
+  --stage-off-border: #5b2c2c;
+  --stage-off-text: #e0a3a0;
+}
+
+.remediation--unknown {
+  --stage: #8b949e;
+  --stage-btn: #4b535d;
+  --stage-btn-hover: #404750;
+  --stage-off: #262b31;
+  --stage-off-border: #3a4149;
+  --stage-off-text: #b0b8c1;
+}
+
+.status__verdict {
+  color: var(--stage);
+}
+
+:is(.remediation--repairing, .remediation--verifying, .remediation--closed) .status__dot {
   background: var(--stage);
 }
 
@@ -1553,23 +1585,23 @@ button:focus-visible,
 }
 
 /* The disabled button: the stage colour, muted */
-:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .apply-btn {
+:is(.remediation--repairing, .remediation--verifying, .remediation--closed) .apply-btn {
   border-color: var(--stage-off-border);
   background: var(--stage-off);
   color: var(--stage-off-text);
 }
 
-:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .apply-btn--ready {
+:is(.remediation--repairing, .remediation--verifying, .remediation--closed) .apply-btn--ready {
   border-color: var(--stage);
   background: var(--stage-btn);
   color: #ffffff;
 }
 
-:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) .apply-btn--ready:hover {
+:is(.remediation--repairing, .remediation--verifying, .remediation--closed) .apply-btn--ready:hover {
   background: var(--stage-btn-hover);
 }
 
-:is(.remediation--repairing, .remediation--verifying, .remediation--resolved) :is(.apply-btn, .option):focus-visible {
+:is(.remediation--repairing, .remediation--verifying, .remediation--closed) :is(.apply-btn, .option):focus-visible {
   outline-color: var(--stage);
 }
 
@@ -1867,15 +1899,11 @@ button:focus-visible,
   color: var(--text-secondary);
 }
 
-.check--proof {
-  flex-direction: row;
-  gap: 8px;
-}
-
-.check--proof svg {
-  flex-shrink: 0;
+.check__value {
   margin-top: 4px;
-  color: #3fb950;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 19px;
 }
 
 .status__early {
@@ -1913,7 +1941,7 @@ button:focus-visible,
   text-decoration: underline;
 }
 
-/* ================= "Not resolved yet" popup, above Mark as resolved ================= */
+/* ================= "Not ready to close" popup, above Close incident ================= */
 
 .resolve {
   position: relative;

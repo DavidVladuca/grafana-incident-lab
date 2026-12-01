@@ -1,6 +1,8 @@
 // The story of each incident as the player reads it. Until the problem is found it describes what customers notice,
 // never the cause. It lives here, not in the lab, so that the browser only gets what the player has reached.
 import type { Recovery } from '../../src/game/session.ts';
+import type { SystemState } from '../../src/sim/contract.ts';
+import { changedSettings, type Setting } from './effects.ts';
 import type { Action } from './path.ts';
 
 export interface StoryReview {
@@ -22,11 +24,11 @@ export interface Story {
   reviews: StoryReview[];
   /** What each repair changes, without saying what comes of it. */
   repairs: Record<Action, string>;
-  /** Shown once the repair that works has been applied: how to see in Grafana that it does. */
-  recovery: Recovery;
-  /** Reviews that arrive after that repair; `atSec` counts from the moment it was applied. */
-  reviewsAfterRepair: StoryReview[];
-  /** Shown once the incident is resolved: what comes next, without naming its cause or trigger. Null after the last. */
+  /** Something to bear in mind while watching a repair of this incident. */
+  note?: { label: string; text: string };
+  /** Reviews that arrive once the shop works again; `atSec` counts from that moment. */
+  reviewsAfterRecovery: StoryReview[];
+  /** Shown once the incident is closed: what comes next, without naming its cause or trigger. Null after the last. */
   next: string | null;
 }
 
@@ -53,18 +55,9 @@ const incident01: Story = {
     C: 'Run twice as many copies of the application.',
     D: 'Give each pod four times as much memory.',
   },
-  // The rollout takes about a minute; the signals have settled about a minute and a half after the repair.
-  recovery: {
-    summary: 'Watch the change in Grafana. Mark it as resolved once you are convinced.',
-    checks: [
-      { label: 'Kubernetes → Cluster events', text: 'New pods replace the old ones, and no more pods are killed after that.' },
-      { label: 'shop-api → Heap used vs limit', text: 'The lines of the new pods stay level. Lines of replaced pods linger for a few minutes.' },
-      { label: 'shop-api → Checkout latency', text: 'It stays at its normal level, without new spikes.' },
-    ],
-  },
-  reviewsAfterRepair: [
-    { initials: 'TH', color: '#2f7a5a', rating: 4, atSec: 80, text: 'Just placed an order and checkout went straight through.' },
-    { initials: 'OG', color: '#7a5a3f', rating: 5, atSec: 110, text: 'Seems to be working normally again. Thanks.' },
+  reviewsAfterRecovery: [
+    { initials: 'TH', color: '#2f7a5a', rating: 4, atSec: 5, text: 'Just placed an order and checkout went straight through.' },
+    { initials: 'OG', color: '#7a5a3f', rating: 5, atSec: 35, text: 'Seems to be working normally again. Thanks.' },
   ],
   next: 'The winter sale begins',
 };
@@ -93,17 +86,9 @@ const incident02: Story = {
     C: 'Let each pod open more than twice as many database connections.',
     D: 'Turn away checkout requests above 50 per second.',
   },
-  recovery: {
-    summary: 'Watch the change in Grafana. Mark it as resolved once you are convinced.',
-    checks: [
-      { label: 'shop-api → Database time by query', text: 'After the index is built, in a minute or two, the time spent on the stock lookup falls to a small fraction.' },
-      { label: 'shop-api → Requests waiting for a connection', text: 'The queue drains and stays empty.' },
-      { label: 'shop-api → Checkout latency', text: 'It falls back to what it was before the sale.' },
-    ],
-  },
-  reviewsAfterRepair: [
-    { initials: 'JM', color: '#2f7a5a', rating: 5, atSec: 130, text: 'Much snappier now. My order went through in seconds.' },
-    { initials: 'AN', color: '#7a5a3f', rating: 4, atSec: 170, text: 'Whatever you did, the shop is fine again.' },
+  reviewsAfterRecovery: [
+    { initials: 'JM', color: '#2f7a5a', rating: 5, atSec: 5, text: 'Much snappier now. My order went through in seconds.' },
+    { initials: 'AN', color: '#7a5a3f', rating: 4, atSec: 45, text: 'Whatever you did, the shop is fine again.' },
   ],
   next: 'The sale goes on',
 };
@@ -131,17 +116,10 @@ const incident03: Story = {
     C: 'Send payments to the backup provider.',
     D: 'Run twice as many copies of the application.',
   },
-  recovery: {
-    summary: 'Watch the change in Grafana. Not everything may return to normal: judge what your change can fix.',
-    checks: [
-      { label: 'WinterGear overview → Server error share', text: 'It falls from about half of all requests to a fraction of a percent.' },
-      { label: 'PostgreSQL → Sessions by state', text: 'Sessions waiting inside a transaction drop to none.' },
-      { label: 'shop-api → Payment call latency', text: 'It stays high. The provider is still slow, so paying still takes several seconds.' },
-    ],
-  },
-  reviewsAfterRepair: [
-    { initials: 'LM', color: '#3f5f8a', rating: 4, atSec: 100, text: 'Orders go through again, though paying still takes a few seconds.' },
-    { initials: 'SC', color: '#6a5a8a', rating: 4, atSec: 140, text: 'The shop is back. Payment is slow but it works.' },
+  note: { label: 'shop-api → Payment call latency p95 by provider', text: 'The payment provider is slow and sometimes fails. Judge what your change can fix.' },
+  reviewsAfterRecovery: [
+    { initials: 'LM', color: '#3f5f8a', rating: 4, atSec: 5, text: 'Orders go through again, though paying still takes a few seconds.' },
+    { initials: 'SC', color: '#6a5a8a', rating: 4, atSec: 45, text: 'The shop is back. Payment is slow but it works.' },
   ],
   next: null,
 };
@@ -151,3 +129,44 @@ export const stories: Record<string, Story> = {
   'incident-02': incident02,
   'incident-03': incident03,
 };
+
+const SUMMARY = 'Watch the change in Grafana. Close the incident once the signals have settled.';
+
+/** Where each setting shows that its change has taken effect; null: another line covers it. */
+const SETTING_CHECKS: Record<Setting, (next: SystemState) => Recovery['checks'][number] | null> = {
+  release: () => ({ label: 'Kubernetes → Version per pod', text: 'Only pods of the new version serve; the old ones go.' }),
+  memoryLeak: () => null,
+  replicas: (next) => ({ label: 'Kubernetes → Pods desired vs available', text: `${next.replicas} pods are ready.` }),
+  memoryMiB: (next) => ({ label: 'Kubernetes → Memory working set vs limit', text: `Every pod has the new limit of ${next.memoryMiB} MiB.` }),
+  indexPresent: () => ({ label: 'PostgreSQL → Index build progress', text: 'The new index is built, which takes a minute or two.' }),
+  poolPerReplica: (next) => ({ label: 'shop-api → Pool connections used vs size', text: `Each pod's pool has the new size of ${next.poolPerReplica}.` }),
+  postgresMaxConnections: (next) => ({ label: 'PostgreSQL → Backends vs maximum connections', text: `The maximum is ${next.postgresMaxConnections}.` }),
+  dbSize: () => ({ label: 'PostgreSQL → Database CPU', text: 'After a short switchover, the database runs on the bigger tier.' }),
+  pgBouncer: () => ({ label: 'PostgreSQL → PgBouncer clients by state', text: 'The pooler has clients.' }),
+  cache: () => ({ label: 'PostgreSQL → Redis hits and misses per second', text: 'The cache serves hits.' }),
+  paymentProvider: () => ({ label: 'shop-api → Payment call latency p95 by provider', text: 'Payment calls go to the other provider.' }),
+  admissionRps: () => configCheck,
+  clientBackoff: () => configCheck,
+  sqlTimeoutSec: () => configCheck,
+  paymentFlow: () => configCheck,
+  paymentGuard: () => configCheck,
+  paymentIdempotency: () => configCheck,
+  restartEveryMin: (next) => ({
+    label: 'Kubernetes → Cluster events',
+    text: next.restartEveryMin === null ? 'The restart schedule is removed.' : `The restart schedule is created; the first restart comes ${next.restartEveryMin} minutes later.`,
+  }),
+};
+const configCheck = { label: 'Kubernetes → Cluster events', text: 'Every pod applies the new configuration (ConfigApplied).' };
+
+const overview = {
+  label: 'WinterGear overview → Server error share',
+  text: 'With shop-api → Checkout latency, it shows how the shop is doing now.',
+};
+
+/** How to follow a repair in Grafana, built from the settings it changes, so it says nothing about the outcome. */
+export function watchOf(incidentId: string, prev: SystemState, next: SystemState): Recovery {
+  const lines = changedSettings(prev, next).flatMap((setting) => SETTING_CHECKS[setting](next) ?? []);
+  const unique = [...new Map(lines.map((l) => [l.text, l])).values()];
+  const { note } = stories[incidentId];
+  return { summary: SUMMARY, checks: [...unique, overview, ...(note ? [note] : [])] };
+}

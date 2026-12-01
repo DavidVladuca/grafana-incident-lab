@@ -71,6 +71,7 @@ npm run sim:status             # what the model thinks is happening (pods, heap,
 npm run sim:smoke              # end-to-end check against the running stack
 npm run sim:audit              # Stage K offline audit of every situation and action (over an hour; docs/audit/)
 npm run sim:audit:live -- n-AA # Stage K live check: a second generator on :4410 into the running stack
+npm run sim:verdicts           # applies the 12 built repairs on spare generators and closes them by the game's rules (about 30 min)
 npm run sim:down
 ```
 
@@ -90,7 +91,7 @@ npm run sim:down
 
 Nothing here is reachable from Grafana, and the `runtime` section of `GET /state` is never for players. Same seed and same state timeline give the same telemetry, apart from the wall-clock offset.
 
-The game server (`server/game`, part of the Vite dev server) is the one client of these endpoints during a game; it also queries Prometheus to judge whether an incident has recovered (`server/game/recovery.ts`). Starting a new run or restarting the generator by hand ends the game in progress.
+The game server (`server/game`, part of the Vite dev server) is the one client of these endpoints during a game; it also queries Prometheus and Loki to decide when an incident can be closed and how the shop is doing (`server/game/closing.ts`). Starting a new run or restarting the generator by hand ends the game in progress.
 
 ### Tuning and tests
 

@@ -232,6 +232,8 @@ export class Topology {
     if (prev.restartEveryMin !== next.restartEveryMin) {
       this.rt.restartSchedule = next.restartEveryMin === null ? null : { everyMin: next.restartEveryMin, nextMs: now + next.restartEveryMin * 60_000 };
       if (this.rt.restartSchedule) this.scheduleCron(this.rt.restartSchedule.nextMs);
+      const every = next.restartEveryMin;
+      this.ctx.emitEvent(now, { type: 'Normal', reason: every === null ? 'CronJobDeleted' : 'CronJobScheduled', kind: 'CronJob', name: 'shop-api-restart', message: every === null ? 'Deleted CronJob shop-api-restart' : `Scheduled CronJob shop-api-restart: rolling restart every ${every} min` });
     }
 
     this.reconcile(now);

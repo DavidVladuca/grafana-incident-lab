@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Clock } from 'lucide-react';
+import { healthVerdictNames } from '../data/verdicts';
 import { EARLY_CALL_PAUSE_SEC, type Outcome, type Recovery } from '../game/session';
 import { NotYetPopover } from './NotYetPopover';
 
@@ -7,11 +8,11 @@ interface RecoveryBarProps {
   /** Title of the applied action. */
   action: string;
   recovery: Recovery;
-  /** Set once the incident is resolved. */
+  /** Set once the incident is closed. */
   outcome: Outcome | null;
   /** Why the last call came too early; empty otherwise. */
   unsettled: string[];
-  onResolve: () => void;
+  onClose: () => void;
   onContinue: () => void;
   /** A request is on its way, or why the last one failed. */
   busy: boolean;
@@ -39,10 +40,10 @@ function usePause(unsettled: string[]): number {
 }
 
 /**
- * The bottom bar after the right action: what to watch while the player decides whether the incident is over, then,
- * once the metrics agree, what showed it and what comes next.
+ * The bottom bar after an action: what to watch while the player decides when to close the incident, then how the shop
+ * did when it was closed and what comes next.
  */
-export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, onContinue, busy, error }: RecoveryBarProps) {
+export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onContinue, busy, error }: RecoveryBarProps) {
   const early = !outcome && unsettled.length > 0;
   const waitSec = usePause(unsettled);
   const paused = !outcome && waitSec > 0;
@@ -51,27 +52,30 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, o
   const [dismissed, setDismissed] = useState<string[] | null>(null);
   const open = early && dismissed !== unsettled;
 
-  let label = 'Mark as resolved';
+  const verdict = outcome ? (outcome.verdict ?? 'unknown') : null;
+  let label = 'Close incident';
   if (outcome) label = outcome.next ? 'Continue' : 'Finish';
   else if (busy) label = 'Checking…';
   else if (paused) label = `Check again in ${waitSec} s`;
 
   return (
-    <section className={`remediation remediation--${outcome ? 'resolved' : 'verifying'}`} aria-label={outcome ? 'Resolved' : 'Verifying'}>
+    <section className={`remediation remediation--${verdict ? `closed remediation--${verdict}` : 'verifying'}`} aria-label={outcome ? 'Closed' : 'Verifying'}>
       <div className="status">
         <span className="status__dot" />
-        <span className="status__title">{outcome ? 'Resolved' : 'Verifying'}</span>
+        <span className="status__title">{outcome ? 'Closed' : 'Verifying'}</span>
         <div className="status__text" role="status">
           {error ? (
             <span className="status__error">{error}</span>
-          ) : outcome ? (
-            'The metrics agree: the incident is over.'
+          ) : verdict ? (
+            <>
+              The shop, as customers see it: <strong className="status__verdict">{healthVerdictNames[verdict]}</strong>.
+            </>
           ) : (
             <div className="status__stack">
               <span className={early ? 'status__covered' : undefined}>{recovery.summary}</span>
               {early && (
                 <button type="button" className="status__why" aria-expanded={open} onClick={() => setDismissed(null)}>
-                  Not resolved yet · Why?
+                  Not ready to close · Why?
                 </button>
               )}
             </div>
@@ -82,13 +86,13 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, o
       <span className="remediation__sep remediation__sep--left" />
 
       <div className="remediation__choose">
-        <h3 className="remediation__heading">{outcome ? 'What shows it' : `Applied: ${action}`}</h3>
+        <h3 className="remediation__heading">{outcome ? 'When it was closed' : `Applied: ${action}`}</h3>
         <ul className="checks">
           {outcome
-            ? outcome.proof.map((signal) => (
-                <li key={signal} className="check check--proof">
-                  <Check size={15} strokeWidth={2.2} />
-                  <span className="check__text">{signal}</span>
+            ? outcome.readings.map((reading) => (
+                <li key={reading.label} className="check">
+                  <span className="check__text">{reading.label}</span>
+                  <span className="check__value">{reading.value}</span>
                 </li>
               ))
             : recovery.checks.map((check) => (
@@ -110,7 +114,7 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onResolve, o
           <button
             className={`apply-btn apply-btn--wide${blocked ? '' : ' apply-btn--ready'}`}
             aria-disabled={blocked}
-            onClick={() => !blocked && (outcome ? onContinue() : onResolve())}
+            onClick={() => !blocked && (outcome ? onContinue() : onClose())}
           >
             {outcome ? <ArrowRight size={17} strokeWidth={1.6} /> : paused ? <Clock size={17} strokeWidth={1.8} /> : <Check size={17} strokeWidth={1.8} />}
             <span className="apply-btn__label">{label}</span>

@@ -50,7 +50,8 @@ describe('the lab does not ship the answers', () => {
     for (const key of ['primaryIds', 'presentSecondaryIds', 'wrongExampleIds', 'diagnosisDefinitions']) expect(code).not.toContain(key);
     expect(code).not.toContain('Correct: you found the root cause'); // feedback texts stay with the game server
     // ...and so does the story.
-    for (const story of Object.values(stories)) for (const text of [story.summary, story.recovery.summary]) expect(code).not.toContain(text);
+    for (const story of Object.values(stories)) for (const text of [story.summary, ...Object.values(story.repairs)]) expect(code).not.toContain(text);
+    expect(code).not.toContain('Every pod applies the new configuration'); // nor what to watch after a repair
     for (const { explanation } of design.nodes['n-AAA'].assessment!.recurrenceIssues) expect(code).not.toContain(explanation); // risks arrive with the result
   });
 });

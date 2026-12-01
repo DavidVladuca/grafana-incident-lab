@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { stories } from '../../server/game/content.ts';
+import { MAX_WAIT_SEC, SETTLE_SEC, WAITING } from '../../server/game/closing.ts';
+import { stories, watchOf } from '../../server/game/content.ts';
 import { createGame, GAME_RUN, GameError } from '../../server/game/engine.ts';
+import { healthQueries, type Health } from '../../server/game/health.ts';
 import type { Metrics } from '../../server/game/metrics.ts';
 import { readDesign } from '../../server/game/path.ts';
 import { gameHandler } from '../../server/game/plugin.ts';
@@ -68,25 +70,28 @@ function fakeSimulator() {
   return sim;
 }
 
-/** Answers the recovery queries as a settled system would, or as a troubled one. */
+/** The health reading of a shop that works, and of one that does not. */
+const HEALTHY: Health = { checkoutsPerSec: 100, failedCheckouts: 0.001, providerFailures: 0.002, rejectedCheckouts: 0, serverErrors: 0.001, checkoutSec: 0.3, providerSec: 0.28, waiting: 0, restarts: 0, podsAvailable: 2 };
+const TROUBLED: Health = { ...HEALTHY, failedCheckouts: 0.6, serverErrors: 0.5, checkoutSec: 2.4 };
+
+/** Prometheus and Loki as they answer once a repair has taken effect, or while it has not. */
 function fakeMetrics() {
-  const answers: [query: string, settled: number, troubled: number][] = [
-    ['k8s_container_restarts', 0, 2],
-    ['pending_requests', 0, 500],
-    ['histogram_quantile', 0.3, 2.4],
-    ['sequential_scans', 0, 400],
-    ['status_code=~"5.."', 0.002, 0.6],
-    ['idle_in_transaction', 0, 40],
-    ['service_version=', 1, 0.5],
-  ];
-  const fake: Metrics & { settled: boolean; down: boolean } = {
+  const health = healthQueries('RUN');
+  const fake: Metrics & { settled: boolean; reading: Health | null; down: boolean } = {
     settled: true,
+    /** Overrides the health reading, whether or not the repair is in effect. */
+    reading: null,
     down: false,
     async query(expr) {
       if (fake.down) throw new Error('unreachable');
       if (expr.includes('increase(')) return expr.includes('error_type') ? 50 : 1000;
-      const [, settled, troubled] = answers.find(([part]) => expr.includes(part))!;
-      return fake.settled ? settled : troubled;
+      const anyRun = expr.replace(/lab_run_id="[^"]*"/g, 'lab_run_id="RUN"');
+      const name = (Object.keys(health) as (keyof Health)[]).find((n) => health[n] === anyRun);
+      if (name) return (fake.reading ?? (fake.settled ? HEALTHY : TROUBLED))[name];
+      if (expr.includes('k8s_container_restarts')) return 0;
+      // Everything else asks whether the repair is in effect.
+      if (expr.includes('k8s_event_reason')) return fake.settled ? 2 : 0;
+      return fake.settled ? 1 : 0.5;
     },
   };
   return fake;
@@ -110,7 +115,7 @@ afterEach(() => {
 });
 
 const saveFile = () => join(dir, 'state.json');
-const newEngine = (simulator: Simulator = sim) => createGame({ designFile, simulator, metrics, store: fileStore(saveFile()), now: () => clock });
+const newEngine = (simulator: Simulator = sim) => createGame({ designFile, simulator, metrics, events: metrics, store: fileStore(saveFile()), now: () => clock });
 type Engine = ReturnType<typeof newEngine>;
 
 const game = async (engine: Engine) => (await engine.view()).game!;
@@ -121,10 +126,13 @@ async function optionFor(engine: Engine, node: string, choice: number) {
   return (await game(engine)).options!.find((o) => o.title === title)!.id;
 }
 
-/** Waits until the recovery window lies after the repair, calls the incident resolved and goes on. */
-async function resolveAndContinue(engine: Engine) {
-  clock += 30_000;
-  expect((await engine.resolve()).resolved).toBe(true);
+/** Long enough after a repair for its effect to have held through the settle time. */
+const SETTLED_MS = (SETTLE_SEC + 30) * 1000;
+
+/** Waits until the signals can have settled, closes the incident and goes on. */
+async function closeAndContinue(engine: Engine) {
+  clock += SETTLED_MS;
+  expect((await engine.close()).closed).toBe(true);
   await engine.proceed();
 }
 
@@ -174,27 +182,25 @@ describe('path A -> A -> A', () => {
       const chosen = await optionFor(engine, from, 0);
       expect((await engine.act(chosen)).applied).toBe(true);
       expect(sim.calls).toEqual([['state', states[to]]]);
-      expect(await game(engine)).toMatchObject({ phase: 'recovering', appliedOptionId: chosen, recovery: stories[incidentId].recovery, outcome: null, mended: false });
+      expect(await game(engine)).toMatchObject({ phase: 'recovering', appliedOptionId: chosen, recovery: watchOf(incidentId, states[from], states[to]), outcome: null, mended: false });
       expect(open.recovery).toBeNull();
       expect(await status(() => engine.proceed())).toBe(409);
 
-      // Called at once, before the signals could show anything: too early.
-      expect(await engine.resolve()).toMatchObject({ resolved: false, unsettled: [expect.stringContaining('only just been applied')], game: { phase: 'recovering' } });
+      // Called at once, before anything could show: too early.
+      expect(await engine.close()).toMatchObject({ closed: false, unsettled: [WAITING['taking-effect']], game: { phase: 'recovering' } });
+      // In effect, but not yet for long enough.
       clock += 30_000;
-      metrics.settled = false;
-      const early = await engine.resolve();
-      expect(early.resolved).toBe(false);
-      expect(early.unsettled.length).toBeGreaterThan(1);
+      expect(await engine.close()).toMatchObject({ closed: false, unsettled: [WAITING.changing] });
       expect((await game(engine)).mended).toBe(false);
 
-      // The shop mends as soon as the metrics do, before the player says anything.
-      metrics.settled = true;
+      // The shop mends as soon as the signals have settled, before the player says anything.
+      clock += SETTLED_MS;
       expect(await game(engine)).toMatchObject({ phase: 'recovering', mended: true, outcome: null });
-      const call = await engine.resolve();
-      expect(call).toMatchObject({ resolved: true, unsettled: [], game: { phase: 'resolved', mended: true } });
-      expect(call.game!.outcome!.next).toBe(stories[incidentId].next);
-      expect(call.game!.outcome!.proof.length).toBeGreaterThan(1);
-      expect(await status(() => engine.resolve())).toBe(409);
+      const call = await engine.close();
+      expect(call).toMatchObject({ closed: true, unsettled: [], game: { phase: 'closed', mended: true } });
+      expect(call.game!.outcome).toMatchObject({ verdict: 'stable', next: stories[incidentId].next });
+      expect(call.game!.outcome!.readings).toHaveLength(3);
+      expect(await status(() => engine.close())).toBe(409);
 
       sim.calls.length = 0;
       await engine.proceed();
@@ -207,7 +213,8 @@ describe('path A -> A -> A', () => {
     expect(saved.repairs.map((r) => [r.action, r.fromNode, r.toNode])).toEqual(WALK.map((w) => ['A', w.from, w.to]));
     expect(saved.reports).toHaveLength(9);
     expect(saved.earlyCalls.map((c) => c.incidentId)).toEqual(WALK.flatMap((w) => [w.incidentId, w.incidentId]));
-    expect(saved.resolutions.map((c) => c.incidentId)).toEqual(WALK.map((w) => w.incidentId));
+    expect(saved.closures.map((c) => [c.incidentId, c.verdict])).toEqual(WALK.map((w) => [w.incidentId, 'stable']));
+    expect(saved.recoveries.map((c) => c.incidentId)).toEqual(WALK.map((w) => w.incidentId));
     expect(saved.finishedAtMs).toBe(clock);
   });
 
@@ -231,7 +238,7 @@ describe('path A -> A -> A', () => {
       const chosen = await optionFor(engine, from, 0);
       places.push(chosen);
       await engine.act(chosen);
-      await resolveAndContinue(engine);
+      await closeAndContinue(engine);
     }
     expect(new Set(places).size).toBe(3);
   });
@@ -251,30 +258,36 @@ describe('the story', () => {
     expect(later.reported).toBe('4 min ago');
   });
 
-  it('ends the complaints with the repair, then brings in the reviews that follow it', async () => {
+  it('goes on complaining until the shop works again, then brings in the reviews that follow', async () => {
     const engine = newEngine();
     await engine.start();
     engine.report('incident-01', 'application.memory_leak');
-    clock += 200_000;
-    const complaints = (await game(engine)).incident.reviews.length;
+    const before = (await game(engine)).incident.reviews.length;
     await engine.act(await optionFor(engine, 'n-root', 0));
+    metrics.settled = false;
+    clock += 200_000;
+    const waiting = (await game(engine)).incident.reviews.length;
+    expect(waiting).toBeGreaterThan(before);
+
+    metrics.settled = true;
+    await game(engine);
     clock += 60_000;
-    expect((await game(engine)).incident.reviews).toHaveLength(complaints);
-    // Long after, the later complaints of an unrepaired incident never arrive.
-    clock += 3_600_000;
+    const { reviews, reviewsAfterRecovery } = stories['incident-01'];
     const texts = (await game(engine)).incident.reviews.map((r) => r.text);
-    const { reviews, reviewsAfterRepair } = stories['incident-01'];
-    expect(texts.slice(0, 2)).toEqual([...reviewsAfterRepair].reverse().map((r) => r.text));
-    expect(texts).toHaveLength(complaints + reviewsAfterRepair.length);
+    expect(texts.slice(0, 2)).toEqual([...reviewsAfterRecovery].reverse().map((r) => r.text));
+    // Long after, the later complaints of a shop that stayed broken never arrive.
+    clock += 3_600_000;
+    expect((await game(engine)).incident.reviews).toHaveLength(waiting + reviewsAfterRecovery.length);
     for (const r of reviews.filter((r) => r.atSec > 200)) expect(texts).not.toContain(r.text);
   });
 
   it('never names the cause or a repair before the problem is found', async () => {
-    for (const [id, { repairs: _repairs, recovery: _recovery, ...told }] of Object.entries(stories)) {
+    for (const [id, { repairs: _repairs, note: _note, ...told }] of Object.entries(stories)) {
       expect(JSON.stringify(told), id).not.toMatch(/leak|memory|heap|\bOOM\b|restart|crash|index|\bquery|\block|transaction|rollback|hotfix/i);
     }
-    const { repairs, recovery, next } = stories['incident-01'];
-    const hidden = [...Object.values(repairs), recovery.summary, ...recovery.checks.map((c) => c.text), next!];
+    const { repairs, next } = stories['incident-01'];
+    const watch = watchOf('incident-01', states['n-root'], states['n-A']);
+    const hidden = [...Object.values(repairs), watch.summary, ...watch.checks.map((c) => c.text), next!];
     const engine = newEngine();
     await engine.start();
     clock += 3_600_000;
@@ -323,13 +336,13 @@ describe('keeping the place', () => {
 
     const second = newEngine();
     expect(await second.view()).toEqual(await first.view());
-    await resolveAndContinue(second);
+    await closeAndContinue(second);
     expect(await game(newEngine())).toMatchObject({ incidentId: 'incident-02', phase: 'investigating' });
   });
 
   it('starts without a game when the saved one cannot be read', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    for (const broken of ['{ half', '{"version":1,"step":7}', '{"version":3,"runId":"r","step":1,"phase":"investigating","openedAtMs":[1],"reports":[],"repairs":[],"earlyCalls":[],"resolutions":[]}', 'null']) {
+    for (const broken of ['{ half', '{"version":1,"step":7}', '{"version":4,"runId":"r","step":1,"phase":"investigating","openedAtMs":[1],"reports":[],"repairs":[],"earlyCalls":[],"recoveries":[],"closures":[]}', 'null']) {
       writeFileSync(saveFile(), broken);
       expect(await newEngine().view(), broken).toEqual({ game: null });
     }
@@ -394,7 +407,7 @@ describe('trouble with the simulation', () => {
   });
 });
 
-describe('marking as resolved', () => {
+describe('closing the incident', () => {
   async function recovering() {
     const engine = newEngine();
     await engine.start();
@@ -402,68 +415,99 @@ describe('marking as resolved', () => {
     await engine.act(await optionFor(engine, 'n-root', 0));
     return engine;
   }
+  const saved = () => fileStore(saveFile()).load()!;
 
-  it('waits until the window it judges lies after the repair', async () => {
+  it('waits until the change has been in effect for the settle time', async () => {
     const engine = await recovering();
-    clock += 29_000;
-    expect((await engine.resolve()).resolved).toBe(false);
+    clock += SETTLE_SEC * 1000;
+    expect((await engine.close()).closed).toBe(false);
     clock += 1000;
-    expect((await engine.resolve()).resolved).toBe(true);
+    expect((await engine.close()).closed).toBe(true);
+  });
+
+  it('can always close after the longest wait, with the verdict of that moment', async () => {
+    const engine = await recovering();
+    metrics.settled = false;
+    clock += MAX_WAIT_SEC * 1000 - 1;
+    expect(await engine.close()).toMatchObject({ closed: false, unsettled: [WAITING['taking-effect']] });
+    clock += 1;
+    expect(await engine.close()).toMatchObject({ closed: true, game: { phase: 'closed', mended: false, outcome: { verdict: 'still-failing' } } });
+    expect(saved().recoveries).toEqual([]);
+    expect(saved().closures[0]).toMatchObject({ verdict: 'still-failing', health: TROUBLED });
+    await engine.proceed();
+    expect(await game(engine)).toMatchObject({ incidentId: 'incident-02', phase: 'investigating', mended: false });
+  });
+
+  it('keeps the shop broken when it closes as partly stable', async () => {
+    const engine = await recovering();
+    metrics.reading = { ...HEALTHY, rejectedCheckouts: 0.7 };
+    clock += SETTLED_MS;
+    expect((await game(engine)).mended).toBe(false);
+    expect(await engine.close()).toMatchObject({ closed: true, game: { mended: false, outcome: { verdict: 'partly-stable' } } });
+  });
+
+  it('never tells the verdict before closing', async () => {
+    const engine = await recovering();
+    metrics.reading = TROUBLED;
+    clock += 30_000;
+    const early = await engine.close();
+    expect(JSON.stringify(early)).not.toMatch(/still-failing|partly-stable|"stable"/);
   });
 
   it('counts nothing when the metrics cannot be read', async () => {
     const engine = await recovering();
-    clock += 30_000;
+    clock += SETTLED_MS;
     metrics.down = true;
-    expect(await status(() => engine.resolve())).toBe(502);
+    expect(await status(() => engine.close())).toBe(502);
     expect(await game(engine)).toMatchObject({ phase: 'recovering', mended: false });
-    expect(fileStore(saveFile()).load()!.earlyCalls).toEqual([]);
+    expect(saved().earlyCalls).toEqual([]);
     metrics.down = false;
-    expect((await engine.resolve()).resolved).toBe(true);
+    expect((await engine.close()).closed).toBe(true);
   });
 
-  it('keeps a resolved incident across a restart', async () => {
+  it('keeps a closed incident across a restart', async () => {
     const engine = await recovering();
-    clock += 30_000;
-    await engine.resolve();
+    clock += SETTLED_MS;
+    await engine.close();
     expect(await newEngine().view()).toEqual(await engine.view());
   });
 
-  it('counts calls repeated within the pause as one early call, and still resolves during it', async () => {
+  it('counts calls repeated within the pause as one early call, and still closes during it', async () => {
     const engine = await recovering();
-    const counted = () => fileStore(saveFile()).load()!.earlyCalls.length;
+    const counted = () => saved().earlyCalls.length;
 
     clock += 30_000;
     metrics.settled = false;
     for (let click = 0; click < 5; click++) {
-      expect((await engine.resolve()).unsettled.length).toBeGreaterThan(0);
+      expect((await engine.close()).unsettled.length).toBeGreaterThan(0);
       clock += 1_000;
     }
     expect(counted()).toBe(1);
 
     clock += EARLY_CALL_PAUSE_SEC * 1000 - 5_001;
-    await engine.resolve();
+    await engine.close();
     expect(counted()).toBe(1);
     clock += 1;
-    await engine.resolve();
+    await engine.close();
     expect(counted()).toBe(2);
 
     metrics.settled = true;
-    expect((await engine.resolve()).resolved).toBe(true);
+    clock += SETTLED_MS;
+    expect((await engine.close()).closed).toBe(true);
     expect(counted()).toBe(2);
   });
 
   it('counts a double click once', async () => {
     const engine = await recovering();
-    clock += 30_000;
-    const both = await Promise.all([status(() => engine.resolve()), status(() => engine.resolve())]);
+    clock += SETTLED_MS;
+    const both = await Promise.all([status(() => engine.close()), status(() => engine.close())]);
     expect(both.sort()).toEqual([200, 409]);
-    expect(fileStore(saveFile()).load()!.resolutions).toHaveLength(1);
+    expect(saved().closures).toHaveLength(1);
   });
 });
 
 describe('the result', () => {
-  /** Plays all three incidents: a wrong, a close and the right report, one early call, then the recovery. */
+  /** Plays all three incidents: a wrong, a close and the right report, one early call, then closing. */
   async function playThrough(engine: Engine) {
     await engine.start();
     for (const { incidentId, from, cause } of WALK) {
@@ -473,9 +517,9 @@ describe('the result', () => {
       engine.report(incidentId, cause);
       expect((await game(engine)).debrief).toBeNull();
       await engine.act(await optionFor(engine, from, 0));
-      await engine.resolve();
-      clock += 75_000;
-      await engine.resolve();
+      await engine.close();
+      clock += SETTLED_MS;
+      await engine.close();
       await engine.proceed();
     }
   }
@@ -485,7 +529,7 @@ describe('the result', () => {
     await playThrough(engine);
     const { debrief, runId } = await game(engine);
     expect(debrief).toMatchObject({ runId, finishedAtMs: clock, rating: design.nodes['n-AAA'].assessment!.localTier });
-    expect(debrief!.finishedAtMs - debrief!.startedAtMs).toBe(3 * 115_000);
+    expect(debrief!.finishedAtMs - debrief!.startedAtMs).toBe(3 * (40_000 + SETTLED_MS));
     expect(debrief!.incidents).toHaveLength(3);
     for (const [i, incident] of debrief!.incidents.entries()) {
       const { cause, from, incidentId } = WALK[i];
@@ -496,7 +540,8 @@ describe('the result', () => {
         closeCauses: [design.designMeta.diagnosisDefinitions['database.pool_wait'].label],
         action: design.nodes[from].choices[0].title,
         toDiagnosisSec: 40,
-        toRecoverySec: 75,
+        toCloseSec: SETTLED_MS / 1000,
+        verdict: 'stable',
         earlyCalls: 1,
         requests: { total: 1000, failed: 50 },
       });
@@ -507,7 +552,7 @@ describe('the result', () => {
     expect(debrief!.providerStillSlow).toBe(true);
   });
 
-  it('counts requests from the opening of each incident to its confirmed recovery', async () => {
+  it('counts requests from the opening of each incident to its closing', async () => {
     const asked: [string, number | undefined][] = [];
     const answer = metrics.query;
     metrics.query = (expr, atMs) => {
@@ -519,7 +564,7 @@ describe('the result', () => {
     await engine.view();
     const totals = asked.filter(([expr]) => !expr.includes('error_type'));
     expect(totals).toHaveLength(3);
-    for (const [expr] of totals) expect(expr).toContain('[115s]');
+    for (const [expr] of totals) expect(expr).toContain(`[${40 + SETTLED_MS / 1000}s]`);
     expect(new Set(totals.map(([, at]) => at)).size).toBe(3);
     // Asked once: a complete result is kept.
     await engine.view();
@@ -533,7 +578,7 @@ describe('the result', () => {
     metrics.down = true;
     const partial = (await game(fresh)).debrief!;
     expect(partial.incidents.map((i) => i.requests)).toEqual([null, null, null]);
-    expect(partial.incidents[0].toRecoverySec).toBe(75);
+    expect(partial.incidents[0].toCloseSec).toBe(SETTLED_MS / 1000);
     metrics.down = false;
     expect((await game(fresh)).debrief!.incidents[0].requests).toEqual({ total: 1000, failed: 50 });
   });
@@ -572,7 +617,7 @@ describe('HTTP routes', () => {
       const applied = await call('POST', '/action', JSON.stringify({ optionId: right.id }));
       expect(applied.json).toMatchObject({ applied: true, game: { phase: 'recovering' } });
       expect((await call('POST', '/continue')).status).toBe(409);
-      expect((await call('POST', '/resolve')).json).toMatchObject({ resolved: false, game: { phase: 'recovering' } });
+      expect((await call('POST', '/close')).json).toMatchObject({ closed: false, game: { phase: 'recovering' } });
 
       expect((await call('GET', '/start')).status).toBe(405);
       expect((await call('POST', '/')).status).toBe(405);
@@ -619,7 +664,7 @@ describe('against the generator', () => {
         engine.report(incidentId, cause);
         expect((await engine.act(await optionFor(engine, from, 0))).applied).toBe(true);
         expect(runner.engine!.state).toEqual(states[to]);
-        await resolveAndContinue(engine);
+        await closeAndContinue(engine);
       }
       expect((await game(engine)).phase).toBe('finished');
       runner.stop();

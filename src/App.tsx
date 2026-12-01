@@ -14,7 +14,7 @@ import { type DiagnosisFeedback, submitDiagnosis } from './game/diagnose';
 import { useGame } from './game/useGame';
 
 export default function App() {
-  const { game, starting, startError, start, changing, changeError, apply, resolve, proceed, refresh } = useGame();
+  const { game, starting, startError, start, changing, changeError, apply, close, proceed, refresh } = useGame();
   /** The player asked for a new game while one is going on. */
   const [leaving, setLeaving] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -59,9 +59,9 @@ export default function App() {
     const answer = await apply(id);
     if (answer && !answer.applied) setUnavailable(true);
   };
-  const markResolved = async () => {
+  const closeCall = async () => {
     setUnsettled([]);
-    const answer = await resolve();
+    const answer = await close();
     if (answer) setUnsettled(answer.unsettled);
   };
 
@@ -160,7 +160,7 @@ export default function App() {
           recovery={playing.recovery}
           outcome={playing.outcome}
           unsettled={unsettled}
-          onResolve={markResolved}
+          onClose={closeCall}
           onContinue={proceed}
           busy={changing}
           error={changeError}

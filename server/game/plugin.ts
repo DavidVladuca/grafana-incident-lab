@@ -4,12 +4,12 @@
 //   POST /start       start a new game
 //   POST /diagnosis   { incidentId, diagnosisId } report a problem
 //   POST /action      { optionId } apply a repair
-//   POST /resolve     mark the incident as resolved
+//   POST /close       close the incident
 //   POST /continue    go on to the next incident
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Connect, Plugin } from 'vite';
 import { createGame, GameError, type GameEngine } from './engine.ts';
-import { prometheus } from './metrics.ts';
+import { loki, prometheus } from './metrics.ts';
 import { httpSimulator } from './simulator.ts';
 import { fileStore } from './store.ts';
 
@@ -29,7 +29,7 @@ export function gameHandler(game: GameEngine) {
     '/start': { method: 'POST', run: () => game.start() },
     '/diagnosis': { method: 'POST', run: (body) => game.report(text(body, 'incidentId'), text(body, 'diagnosisId')) },
     '/action': { method: 'POST', run: (body) => game.act(text(body, 'optionId')) },
-    '/resolve': { method: 'POST', run: () => game.resolve() },
+    '/close': { method: 'POST', run: () => game.close() },
     '/continue': { method: 'POST', run: () => game.proceed() },
   };
 
@@ -76,13 +76,15 @@ export interface GameServerOptions {
   saveFile: string;
   /** The generator's control API. */
   simulatorUrl: string;
-  /** Prometheus, which the recovery of an incident is judged from. */
+  /** Prometheus, which an incident is judged from. */
   metricsUrl: string;
+  /** Loki, which holds the Kubernetes events that show a change taking effect. */
+  logsUrl: string;
 }
 
-export function gameServer({ designFile, saveFile, simulatorUrl, metricsUrl }: GameServerOptions): Plugin {
+export function gameServer({ designFile, saveFile, simulatorUrl, metricsUrl, logsUrl }: GameServerOptions): Plugin {
   const mount = (middlewares: Connect.Server) => {
-    const game = createGame({ designFile, simulator: httpSimulator(simulatorUrl), metrics: prometheus(metricsUrl), store: fileStore(saveFile) });
+    const game = createGame({ designFile, simulator: httpSimulator(simulatorUrl), metrics: prometheus(metricsUrl), events: loki(logsUrl), store: fileStore(saveFile) });
     middlewares.use('/game', gameHandler(game));
   };
   return {

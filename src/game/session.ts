@@ -3,16 +3,19 @@
 import type { Verdict } from './diagnose.ts';
 
 /**
- * Report the problem, pick a repair, watch it take effect and mark it as resolved, then continue to the next
- * incident; after the last one: finished.
+ * Report the problem, pick a repair, watch it take effect and close the incident, then continue to the next one;
+ * after the last one: finished.
  */
-export type GamePhase = 'investigating' | 'choosing' | 'recovering' | 'resolved' | 'finished';
+export type GamePhase = 'investigating' | 'choosing' | 'recovering' | 'closed' | 'finished';
 
 /**
- * After a call that came too early, the lab pauses "Mark as resolved" this long, and the game counts no further early
+ * After a call that came too early, the lab pauses "Close incident" this long, and the game counts no further early
  * call on that incident within it.
  */
 export const EARLY_CALL_PAUSE_SEC = 15;
+
+/** What a closed incident looks like to customers. It does not say whether the repair was the best one. */
+export type HealthVerdict = 'stable' | 'partly-stable' | 'still-failing';
 
 /** Whether the running simulation is still the one this game started. */
 export type SimulationStatus = 'ok' | 'lost' | 'unreachable';
@@ -44,17 +47,24 @@ export interface Incident {
   reviews: Review[];
 }
 
-/** How to see in Grafana that the applied repair works. */
+/** How to follow the applied repair in Grafana. */
 export interface Recovery {
   summary: string;
   /** Where to look, and what should be seen there. */
   checks: { label: string; text: string }[];
 }
 
-/** An incident confirmed as resolved. */
+/** A number behind a verdict, ready to show. */
+export interface HealthReading {
+  label: string;
+  value: string;
+}
+
+/** A closed incident. */
 export interface Outcome {
-  /** The signals that show it. */
-  proof: string[];
+  /** null when the metrics held nothing to judge. */
+  verdict: HealthVerdict | null;
+  readings: HealthReading[];
   /** What comes next; null after the last incident. */
   next: string | null;
 }
@@ -72,8 +82,11 @@ export interface IncidentDebrief {
   action: string;
   /** From the incident opening to the correct report. */
   toDiagnosisSec: number;
-  /** From the repair to the player's confirmed recovery. */
-  toRecoverySec: number;
+  /** From the repair to closing the incident. */
+  toCloseSec: number;
+  /** How the shop did when it was closed. */
+  verdict: HealthVerdict | null;
+  readings: HealthReading[];
   earlyCalls: number;
   /** The shop's requests while the incident was open; null when the metrics could not be read. */
   requests: { total: number; failed: number } | null;
@@ -107,7 +120,7 @@ export interface Game {
   appliedOptionId: string | null;
   /** Set once a repair has been applied. */
   recovery: Recovery | null;
-  /** Set once the incident is resolved. */
+  /** Set once the incident is closed. */
   outcome: Outcome | null;
   /** The trouble is over for customers: the shop works again. */
   mended: boolean;
@@ -126,8 +139,8 @@ export interface ActionResponse extends GameResponse {
   applied: boolean;
 }
 
-export interface ResolveResponse extends GameResponse {
-  resolved: boolean;
-  /** Why not yet: the signals that have not settled. */
+export interface CloseResponse extends GameResponse {
+  closed: boolean;
+  /** Why not yet; empty once closed. */
   unsettled: string[];
 }

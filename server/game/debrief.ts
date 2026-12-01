@@ -2,6 +2,7 @@
 // risk. Facts come from the saved game and the metrics; the risks and the rating are the design's reference assessment
 // of where the path ends, which nothing here simulates. There is deliberately no single score.
 import type { Debrief, IncidentDebrief } from '../../src/game/session.ts';
+import { readingsOf } from './closing.ts';
 import { stories } from './content.ts';
 import type { Metrics } from './metrics.ts';
 import { PATH, repair, type Design } from './path.ts';
@@ -28,10 +29,10 @@ export async function debriefOf(game: SavedGame, design: Design, metrics: Metric
     PATH.map(async (step, i): Promise<IncidentDebrief> => {
       const mine = <T extends { incidentId: string }>(list: T[]) => list.filter((entry) => entry.incidentId === step.incidentId);
       const reports = mine(game.reports);
-      // A finished game has found, repaired and resolved every incident.
+      // A finished game has found, repaired and closed every incident.
       const found = reports.find((r) => r.verdict === 'correct')!;
       const applied = mine(game.repairs)[0];
-      const resolved = mine(game.resolutions)[0];
+      const closed = mine(game.closures)[0];
       const openedAtMs = game.openedAtMs[i];
       return {
         title: stories[step.incidentId].title,
@@ -41,9 +42,11 @@ export async function debriefOf(game: SavedGame, design: Design, metrics: Metric
         closeCauses: [...new Set(reports.filter((r) => r.verdict === 'close').map((r) => label(r.diagnosisId)))],
         action: repair(design, step, applied.action).title,
         toDiagnosisSec: seconds(openedAtMs, found.atMs),
-        toRecoverySec: seconds(applied.atMs, resolved.atMs),
+        toCloseSec: seconds(applied.atMs, closed.atMs),
+        verdict: closed.verdict,
+        readings: readingsOf(closed.health),
         earlyCalls: mine(game.earlyCalls).length,
-        requests: await requestsBetween(metrics, game.runId, openedAtMs, resolved.atMs),
+        requests: await requestsBetween(metrics, game.runId, openedAtMs, closed.atMs),
       };
     }),
   );
