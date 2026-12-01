@@ -2,11 +2,11 @@
 
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { assessClosing, MAX_WAIT_SEC, readingsOf, SETTLE_SEC } from '../../server/game/closing.ts';
+import { assessClosing, assessSkipped, INGEST_MS, MAX_WAIT_SEC, readingsOf, SETTLE_SEC, SKIP_READ_EVERY_MS, SKIP_READS } from '../../server/game/closing.ts';
 import { watchOf } from '../../server/game/content.ts';
 import { changedSettings, effectChecks, inEffect, type Change, type Sources } from '../../server/game/effects.ts';
 import { healthQueries, type Health } from '../../server/game/health.ts';
-import { ACTIONS, PATH, readDesign, repair } from '../../server/game/path.ts';
+import { ACTIONS, readDesign, repair, situationOf } from '../../server/game/path.ts';
 
 const design = readDesign(fileURLToPath(new URL('../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url)));
 const { states } = design.designMeta;
@@ -27,7 +27,7 @@ describe('effect checks', () => {
     expect(checks.length).toBeGreaterThan(0);
     for (const c of checks) expect(c.query).toContain('lab_run_id="r-test"');
     // The overview line comes on top of at least one line about the change.
-    expect(watchOf('incident-01', repaired.prev, repaired.next).checks.length).toBeGreaterThanOrEqual(2);
+    expect(watchOf(from, repaired.prev, repaired.next).checks.length).toBeGreaterThanOrEqual(2);
   });
 
   const only = (from: string, to: string, atMs = APPLIED + 60_000) => effectChecks(change(from, to), atMs);
@@ -155,6 +155,21 @@ describe('closing', () => {
     vi.restoreAllMocks();
   });
 
+  it('reads a skipped history until it has settled, or closes with what it shows', async () => {
+    const run = async (world: World) => {
+      let now = APPLIED + 15 * 60_000;
+      const waits: number[] = [];
+      const state = await assessSkipped(sources(world), change('n-root', 'n-A'), () => now, async (ms) => void (waits.push(ms), (now += ms)));
+      return { state, waits };
+    };
+    const settled = await run({});
+    expect(settled.state).toMatchObject({ settled: true, verdict: 'stable' });
+    expect(settled.waits).toEqual([INGEST_MS]);
+    const restless = await run({ restartsAt: Array.from({ length: 40 }, (_, i) => 15 * 60 - 120 + i * 20) });
+    expect(restless.state).toMatchObject({ settled: false, verdict: 'stable' });
+    expect(restless.waits).toEqual([INGEST_MS, ...Array(SKIP_READS - 1).fill(SKIP_READ_EVERY_MS)]);
+  });
+
   it('shows the numbers behind the verdict', () => {
     expect(readingsOf(GOOD).map((r) => r.value)).toEqual(['0.0%', '0.3 s', '0.0%']);
     expect(readingsOf({ ...GOOD, failedCheckouts: 0.0002, serverErrors: 0.4, checkoutSec: 5.6, providerSec: 5.58, rejectedCheckouts: 0.694 }).map((r) => r.value)).toEqual([
@@ -166,7 +181,7 @@ describe('closing', () => {
   });
 
   it('can close each of the built repairs', () => {
-    for (const step of PATH) {
+    for (const step of ['n-root', 'n-A', 'n-AA'].map((node) => situationOf(design, node)!)) {
       for (const action of ACTIONS) {
         const { target } = repair(design, step, action);
         expect(effectChecks(change(step.node, target), APPLIED + 60_000).length).toBeGreaterThan(0);

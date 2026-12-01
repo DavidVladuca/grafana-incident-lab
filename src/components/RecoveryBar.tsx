@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Check, Clock } from 'lucide-react';
+import { ArrowRight, Check, Clock, FastForward } from 'lucide-react';
 import { healthVerdictNames } from '../data/verdicts';
 import { EARLY_CALL_PAUSE_SEC, type Outcome, type Recovery } from '../game/session';
 import { NotYetPopover } from './NotYetPopover';
@@ -13,6 +13,8 @@ interface RecoveryBarProps {
   /** Why the last call came too early; empty otherwise. */
   unsettled: string[];
   onClose: () => void;
+  /** Skips ahead past the repair instead of watching it. */
+  onSkip: () => void;
   onContinue: () => void;
   /** A request is on its way, or why the last one failed. */
   busy: boolean;
@@ -43,7 +45,7 @@ function usePause(unsettled: string[]): number {
  * The bottom bar after an action: what to watch while the player decides when to close the incident, then how the shop
  * did when it was closed and what comes next.
  */
-export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onContinue, busy, error }: RecoveryBarProps) {
+export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onSkip, onContinue, busy, error }: RecoveryBarProps) {
   const early = !outcome && unsettled.length > 0;
   const waitSec = usePause(unsettled);
   const paused = !outcome && waitSec > 0;
@@ -86,7 +88,7 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onC
       <span className="remediation__sep remediation__sep--left" />
 
       <div className="remediation__choose">
-        <h3 className="remediation__heading">{outcome ? 'When it was closed' : `Applied: ${action}`}</h3>
+        <h3 className="remediation__heading">{outcome ? (outcome.how === 'skipped' ? '15 minutes after your action' : 'When it was closed') : `Applied: ${action}`}</h3>
         <ul className="checks">
           {outcome
             ? outcome.readings.map((reading) => (
@@ -122,6 +124,12 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onC
           </button>
         </div>
         {outcome?.next && <p className="upnext">Next: {outcome.next}</p>}
+        {!outcome && (
+          <button type="button" className="skip-btn" aria-disabled={busy} onClick={() => !busy && onSkip()}>
+            <FastForward size={14} strokeWidth={1.8} />
+            Skip ahead 15 min
+          </button>
+        )}
       </div>
     </section>
   );

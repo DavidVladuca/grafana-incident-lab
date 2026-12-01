@@ -105,20 +105,25 @@ const annotations = {
   ],
 };
 
-// The run variable is hidden. The lab opens Grafana with ?var-run=<runId>; without it, the newest run is used.
+// The run variable is hidden and has one value: the run that was live at the end of the time range (the newest sample of
+// a game run, r-…). A game moves to a new run whenever it skips ahead or opens an incident; refreshed with the time
+// range, which a live dashboard does on every auto-refresh, so an open tab follows without a reload. The hidden `pin`
+// variable narrows it to one run: the lab's review links set it, because a later run's history covers the same minutes.
+const LIVE_RUN = 'query_result(topk(1, max by (lab_run_id) (timestamp(k8s_deployment_desired{lab_run_id=~"$pin"}))))';
 const templating = {
   list: [
+    { name: 'pin', type: 'textbox', hide: 2, query: 'r-.*', current: { text: 'r-.*', value: 'r-.*' } },
     {
       name: 'run',
       label: 'Run',
       type: 'query',
       hide: 2,
       datasource: prom,
-      query: { query: 'label_values(k8s_deployment_desired, lab_run_id)', refId: 'run' },
-      definition: 'label_values(k8s_deployment_desired, lab_run_id)',
-      regex: '/^r-.*/',
+      query: { query: LIVE_RUN, refId: 'run' },
+      definition: LIVE_RUN,
+      regex: '/lab_run_id="([^"]+)"/',
       refresh: 2,
-      sort: 2,
+      sort: 0,
       includeAll: false,
       multi: false,
     },

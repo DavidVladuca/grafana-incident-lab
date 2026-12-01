@@ -10,11 +10,14 @@ import { RecoveryBar } from './components/RecoveryBar';
 import { RemediationBar } from './components/RemediationBar';
 import { ReportIssue } from './components/ReportIssue';
 import { StartScreen } from './components/StartScreen';
+import { TimeSkip } from './components/TimeSkip';
 import { type DiagnosisFeedback, submitDiagnosis } from './game/diagnose';
 import { useGame } from './game/useGame';
 
 export default function App() {
-  const { game, starting, startError, start, changing, changeError, apply, close, proceed, refresh } = useGame();
+  const { game, starting, startError, start, changing, changeError, apply, close, skip, proceed, refresh } = useGame();
+  /** The new run the player is waiting for, from the click until the answer. */
+  const [jump, setJump] = useState<'skip' | 'next' | null>(null);
   /** The player asked for a new game while one is going on. */
   const [leaving, setLeaving] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -63,6 +66,19 @@ export default function App() {
     setUnsettled([]);
     const answer = await close();
     if (answer) setUnsettled(answer.unsettled);
+  };
+
+  const skipTime = async () => {
+    setUnsettled([]);
+    setJump('skip');
+    await skip();
+    setJump(null);
+  };
+  const goOn = async () => {
+    // Only a further incident needs a new run; finishing the game does not.
+    if (game?.outcome?.next) setJump('next');
+    await proceed();
+    setJump(null);
   };
 
   const submitReport = async (diagnosisId: string) => {
@@ -129,6 +145,8 @@ export default function App() {
   return (
     <div className="app">
       <Header current={playing.incidentNumber} total={playing.incidentCount} onNewGame={() => setLeaving(true)} />
+      {/* The server says so too, so a reload during the wait keeps it on screen. */}
+      {(jump ?? playing.writing) && <TimeSkip kind={(jump ?? playing.writing)!} />}
 
       {/* The report page covers the workspace; the shop stays loaded underneath. */}
       <main className={`workspace${reportOpen ? ' workspace--report' : ''}`}>
@@ -161,7 +179,8 @@ export default function App() {
           outcome={playing.outcome}
           unsettled={unsettled}
           onClose={closeCall}
-          onContinue={proceed}
+          onSkip={skipTime}
+          onContinue={goOn}
           busy={changing}
           error={changeError}
         />

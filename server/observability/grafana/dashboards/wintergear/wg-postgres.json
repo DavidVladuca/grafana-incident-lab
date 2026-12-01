@@ -72,6 +72,16 @@
   "templating": {
     "list": [
       {
+        "name": "pin",
+        "type": "textbox",
+        "hide": 2,
+        "query": "r-.*",
+        "current": {
+          "text": "r-.*",
+          "value": "r-.*"
+        }
+      },
+      {
         "name": "run",
         "label": "Run",
         "type": "query",
@@ -81,13 +91,13 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(k8s_deployment_desired, lab_run_id)",
+          "query": "query_result(topk(1, max by (lab_run_id) (timestamp(k8s_deployment_desired{lab_run_id=~\"$pin\"}))))",
           "refId": "run"
         },
-        "definition": "label_values(k8s_deployment_desired, lab_run_id)",
-        "regex": "/^r-.*/",
+        "definition": "query_result(topk(1, max by (lab_run_id) (timestamp(k8s_deployment_desired{lab_run_id=~\"$pin\"}))))",
+        "regex": "/lab_run_id=\"([^\"]+)\"/",
         "refresh": 2,
-        "sort": 2,
+        "sort": 0,
         "includeAll": false,
         "multi": false
       }

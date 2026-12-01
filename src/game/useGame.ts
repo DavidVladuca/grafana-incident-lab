@@ -1,6 +1,6 @@
 // The game as the lab sees it. The game server holds it; this follows it, so a reload finds the same place.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyAction, closeIncident, continueGame, fetchGame, startGame } from './api';
+import { applyAction, closeIncident, continueGame, fetchGame, skipAhead, startGame } from './api';
 import type { ActionResponse, CloseResponse, Game, GameResponse } from './session';
 
 const POLL_MS = 3000;
@@ -18,6 +18,7 @@ export interface GameState {
   /** These resolve to the server's answer, or to null when the request failed. */
   apply: (optionId: string) => Promise<ActionResponse | null>;
   close: () => Promise<CloseResponse | null>;
+  skip: () => Promise<CloseResponse | null>;
   proceed: () => Promise<GameResponse | null>;
   refresh: () => Promise<void>;
 }
@@ -102,7 +103,8 @@ export function useGame(): GameState {
   );
   const apply = useCallback((optionId: string) => change(() => applyAction(optionId)), [change]);
   const close = useCallback(() => change(closeIncident), [change]);
+  const skip = useCallback(() => change(skipAhead), [change]);
   const proceed = useCallback(() => change(continueGame), [change]);
 
-  return { game, starting, startError, start, changing, changeError, apply, close, proceed, refresh };
+  return { game, starting, startError, start, changing, changeError, apply, close, skip, proceed, refresh };
 }

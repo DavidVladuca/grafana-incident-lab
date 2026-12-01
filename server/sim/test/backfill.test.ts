@@ -97,6 +97,47 @@ describe('backfill', () => {
     expect((await start({ leadMinutes: -1 })).r.ok).toBe(false);
   });
 
+  it('writes a history of several steps, each at its time, and goes on from the last', async () => {
+    const legacy = previousState(INITIAL_STATE);
+    const scaled = { ...INITIAL_STATE, replicas: 4 };
+    const { r, sink, runner } = await start({
+      backfillMinutes: 20,
+      state: legacy,
+      scenario: 'baseline',
+      steps: [
+        { atMinutesAgo: 12, state: INITIAL_STATE, scenario: 'incident-1' },
+        { atMinutesAgo: 6, state: scaled },
+      ],
+    });
+    expect(r.ok).toBe(true);
+    const nowAligned = Math.floor(NOW / 5000) * 5000;
+    // The new release rolls out at the first step, not before.
+    const rollout = logsOf(sink, 'k8s-events', 'Scaled up replica set');
+    const deployAt = nowAligned - 12 * 60_000;
+    expect(rollout.length).toBeGreaterThan(0);
+    expect(Math.min(...rollout.map((l) => l.timeMs))).toBeGreaterThanOrEqual(deployAt);
+    // Scaling to 4 happens at the second step.
+    const scaledAt = nowAligned - 6 * 60_000;
+    const toFour = rollout.filter((l) => / to 4$/.test(l.body));
+    expect(toFour.length).toBeGreaterThan(0);
+    expect(Math.min(...toFour.map((l) => l.timeMs))).toBeGreaterThanOrEqual(scaledAt);
+    expect(Math.min(...toFour.map((l) => l.timeMs))).toBeLessThan(scaledAt + 60_000);
+    expect(runner.engine!.state).toEqual(scaled);
+    expect(runner.engine!.scenario.phase).toBe('incident-1');
+  });
+
+  it('rejects steps that are out of order, outside the history, empty, or mixed with a lead', async () => {
+    const bad = [
+      { steps: [] },
+      { steps: [{ atMinutesAgo: 5, scenario: 'baseline' }, { atMinutesAgo: 8, scenario: 'baseline' }] },
+      { steps: [{ atMinutesAgo: 30, scenario: 'baseline' }] },
+      { steps: [{ atMinutesAgo: 5 }] },
+      { steps: [{ atMinutesAgo: 5, scenario: 'no-such-preset' }] },
+      { steps: [{ atMinutesAgo: 5, scenario: 'baseline' }], leadMinutes: 3 },
+    ];
+    for (const body of bad) expect((await start({ backfillMinutes: 20, ...body })).r.ok, JSON.stringify(body)).toBe(false);
+  });
+
   it('the previous state differs from the starting state only in the release', () => {
     const prev = previousState(INITIAL_STATE);
     expect({ ...prev, release: INITIAL_STATE.release, memoryLeak: INITIAL_STATE.memoryLeak }).toEqual(INITIAL_STATE);

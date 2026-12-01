@@ -3,13 +3,18 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { Verdict } from '../../src/game/diagnose.ts';
 import type { GamePhase, HealthVerdict } from '../../src/game/session.ts';
 import type { Health } from './health.ts';
-import { PATH, type Action } from './path.ts';
+import { STAGES, type Action } from './path.ts';
 
 export interface SavedGame {
-  version: 4;
+  version: 6;
+  /** The run the game is on now. */
   runId: string;
+  /** Every run of the game, in order, and when it became the game's. */
+  runs: { runId: string; atMs: number }[];
   startedAtMs: number;
-  /** Index into PATH. */
+  /** The design node of the open incident. */
+  node: string;
+  /** Its place in the game, from 0 (the node's stage). */
   step: number;
   phase: GamePhase;
   /** When each incident began, up to the open one. */
@@ -22,8 +27,11 @@ export interface SavedGame {
   earlyCalls: { incidentId: string; atMs: number }[];
   /** When the shop was first seen to work again after a repair, for the incidents where it did. */
   recoveries: { incidentId: string; atMs: number }[];
-  /** When each incident was closed, with the verdict on the shop and the reading behind it. */
-  closures: { incidentId: string; atMs: number; verdict: HealthVerdict | null; health: Health }[];
+  /**
+   * When each incident was closed, with the verdict on the shop and the reading behind it; whether it was watched live
+   * or skipped; and the run, from when, that holds the incident as it ended.
+   */
+  closures: { incidentId: string; atMs: number; verdict: HealthVerdict | null; health: Health; how: 'live' | 'skipped'; runId: string; fromMs: number }[];
 }
 
 export interface Store {
@@ -37,13 +45,14 @@ function isSavedGame(value: unknown): value is SavedGame {
   const g = value as Partial<SavedGame> | null;
   return (
     !!g &&
-    g.version === 4 &&
+    g.version === 6 &&
+    typeof g.node === 'string' &&
     typeof g.runId === 'string' &&
     Number.isInteger(g.step) &&
     g.step! >= 0 &&
-    g.step! < PATH.length &&
+    g.step! < STAGES.length &&
     PHASES.includes(g.phase!) &&
-    [g.openedAtMs, g.reports, g.repairs, g.earlyCalls, g.recoveries, g.closures].every(Array.isArray) &&
+    [g.runs, g.openedAtMs, g.reports, g.repairs, g.earlyCalls, g.recoveries, g.closures].every(Array.isArray) &&
     g.openedAtMs!.length === g.step! + 1
   );
 }

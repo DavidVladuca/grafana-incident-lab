@@ -1889,6 +1889,83 @@ button:focus-visible,
   width: 172px;
 }
 
+/* The way past watching: under Close incident, quieter than it. */
+.skip-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 172px;
+  height: 30px;
+  margin-top: 8px;
+  border: 1px solid var(--stage-off-border);
+  border-radius: var(--radius);
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stage-off-text);
+  cursor: pointer;
+}
+
+.skip-btn:hover {
+  border-color: var(--stage);
+  color: #ffffff;
+}
+
+.skip-btn:focus-visible {
+  outline: 2px solid var(--stage);
+  outline-offset: 2px;
+}
+
+.skip-btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* The wait for a new run, over the whole lab below the header. */
+.timeskip {
+  position: fixed;
+  inset: 48px 0 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(13 17 23 / 0.94);
+}
+
+.timeskip__box {
+  max-width: 420px;
+  padding: 0 24px;
+  text-align: center;
+}
+
+.timeskip__spinner {
+  color: #a371f7;
+  animation: timeskip-spin 1.1s linear infinite;
+}
+
+.timeskip__title {
+  margin: 16px 0 8px;
+  font-size: 24px;
+}
+
+.timeskip__text {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+@keyframes timeskip-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeskip__spinner {
+    animation: none;
+  }
+}
+
 .upnext {
   width: 172px;
   margin: 8px 0 0;
@@ -2220,10 +2297,19 @@ button:focus-visible,
   margin-top: 18px;
 }
 
-.debrief__grafana {
-  width: auto;
-  height: 42px;
-  margin: 0;
+.debrief__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.debrief__link:hover {
+  text-decoration: underline;
 }
 
 .debrief .start__status {

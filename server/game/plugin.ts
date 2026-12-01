@@ -5,6 +5,7 @@
 //   POST /diagnosis   { incidentId, diagnosisId } report a problem
 //   POST /action      { optionId } apply a repair
 //   POST /close       close the incident
+//   POST /skip        skip ahead past the repair, and close the incident
 //   POST /continue    go on to the next incident
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Connect, Plugin } from 'vite';
@@ -30,6 +31,7 @@ export function gameHandler(game: GameEngine) {
     '/diagnosis': { method: 'POST', run: (body) => game.report(text(body, 'incidentId'), text(body, 'diagnosisId')) },
     '/action': { method: 'POST', run: (body) => game.act(text(body, 'optionId')) },
     '/close': { method: 'POST', run: () => game.close() },
+    '/skip': { method: 'POST', run: () => game.skip() },
     '/continue': { method: 'POST', run: () => game.proceed() },
   };
 

@@ -3,11 +3,12 @@
 import type { SystemState } from '../../src/sim/contract.ts';
 
 export interface NewRun {
-  seed: number;
+  seed: number | string;
   state: SystemState;
   scenario: string;
   backfillMinutes: number;
-  leadMinutes: number;
+  /** The changes the history makes, oldest first (server/sim/runner.ts). */
+  steps: { atMinutesAgo: number; state?: SystemState; scenario?: string }[];
 }
 
 export interface Simulator {
@@ -21,7 +22,8 @@ export interface Simulator {
 
 const TIMEOUT_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 2_000;
-const START_TIMEOUT_MS = 90_000;
+/** Writing a history: up to 25 minutes at five times the traffic, which a busy machine takes minutes over. */
+const START_TIMEOUT_MS = 180_000;
 
 export function httpSimulator(baseUrl: string): Simulator {
   const request = (method: string, path: string, body?: unknown, timeoutMs = TIMEOUT_MS) =>

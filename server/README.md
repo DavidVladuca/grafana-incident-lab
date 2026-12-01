@@ -72,6 +72,7 @@ npm run sim:smoke              # end-to-end check against the running stack
 npm run sim:audit              # Stage K offline audit of every situation and action (over an hour; docs/audit/)
 npm run sim:audit:live -- n-AA # Stage K live check: a second generator on :4410 into the running stack
 npm run sim:verdicts           # applies the 12 built repairs on spare generators and closes them by the game's rules (about 30 min)
+npm run sim:verdicts -- --skip # the same repairs as a time skip: their aftermath written as history (a few minutes)
 npm run sim:down
 ```
 
@@ -82,7 +83,7 @@ npm run sim:down
 | Method | Path | Does |
 |---|---|---|
 | `GET` | `/health` | `200` while the tick loop runs |
-| `POST` | `/run` | `{ seed?, runId?, state?, scenario?, backfillMinutes?, leadMinutes? }` starts a new run: `backfillMinutes` (0–25) of history, of which the last `leadMinutes` already run the starting state |
+| `POST` | `/run` | `{ seed?, runId?, state?, scenario?, backfillMinutes?, leadMinutes?, steps? }` starts a new run: `backfillMinutes` (0–25) of history, of which the last `leadMinutes` already run the starting state. Or `steps` (the game's time skip): the history starts with `state` and `scenario`, and each step `{ atMinutesAgo, state?, scenario? }` changes them that long before now |
 | `POST` | `/stop` | stops emitting |
 | `GET` | `/state` | run ID, `SystemState`, `Scenario`, last planned transitions, runtime (pods, heap, pools, queues) |
 | `PUT` | `/state` | a full `SystemState`; `400` with reasons if invalid; returns the planned transitions (rolling deploy, index build, …) |

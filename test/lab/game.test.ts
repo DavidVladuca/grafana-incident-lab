@@ -10,10 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_WAIT_SEC, SETTLE_SEC, WAITING } from '../../server/game/closing.ts';
 import { stories, watchOf } from '../../server/game/content.ts';
-import { createGame, GAME_RUN, GameError } from '../../server/game/engine.ts';
+import { createGame, GameError } from '../../server/game/engine.ts';
+import { OPEN_LEAD_MIN, openingRun, seedOf, SKIP_AFTER_MIN, skipRun } from '../../server/game/history.ts';
 import { healthQueries, type Health } from '../../server/game/health.ts';
 import type { Metrics } from '../../server/game/metrics.ts';
-import { readDesign } from '../../server/game/path.ts';
+import { readDesign, situationOf } from '../../server/game/path.ts';
 import { gameHandler } from '../../server/game/plugin.ts';
 import { httpSimulator, type Simulator } from '../../server/game/simulator.ts';
 import { fileStore } from '../../server/game/store.ts';
@@ -25,6 +26,7 @@ import { EARLY_CALL_PAUSE_SEC } from '../../src/game/session.ts';
 
 const designFile = fileURLToPath(new URL('../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url));
 const design = readDesign(designFile);
+const situation = (node: string) => situationOf(design, node)!;
 const states = design.designMeta.states;
 
 /** The three incidents of the path: the correct report, and the node its first repair starts from and leads to. */
@@ -115,7 +117,8 @@ afterEach(() => {
 });
 
 const saveFile = () => join(dir, 'state.json');
-const newEngine = (simulator: Simulator = sim) => createGame({ designFile, simulator, metrics, events: metrics, store: fileStore(saveFile()), now: () => clock });
+const newEngine = (simulator: Simulator = sim) =>
+  createGame({ designFile, simulator, metrics, events: metrics, store: fileStore(saveFile()), now: () => clock, sleep: async (ms) => void (clock += ms) });
 type Engine = ReturnType<typeof newEngine>;
 
 const game = async (engine: Engine) => (await engine.view()).game!;
@@ -152,7 +155,9 @@ describe('path A -> A -> A', () => {
     expect(await engine.view()).toEqual({ game: null });
 
     await engine.start();
-    expect(sim.calls).toEqual([['start', { seed: 42, state: states['n-root'], scenario: 'incident-1', backfillMinutes: 20, leadMinutes: 6 }]]);
+    // The first incident opens six minutes old, on the plain game seed.
+    expect(sim.calls).toEqual([['start', openingRun(situation('n-root'), true, states['n-root'], 42)]]);
+    expect(openingRun(situation('n-root'), true, states['n-root'], 42)).toMatchObject({ backfillMinutes: 20, steps: [{ atMinutesAgo: 6, state: states['n-root'], scenario: 'incident-1' }] });
 
     for (const [i, { incidentId, from, to, cause }] of WALK.entries()) {
       sim.calls.length = 0;
@@ -170,11 +175,14 @@ describe('path A -> A -> A', () => {
       expect(open.reports.map((r) => r.verdict)).toEqual(['wrong', 'close', 'correct']);
       expect(open.options!.map((o) => o.title).sort()).toEqual(design.nodes[from].choices.map((c) => c.title).sort());
 
-      // Repairs B, C and D do nothing.
-      for (const choice of [1, 2, 3]) {
-        const result = await engine.act(await optionFor(engine, from, choice));
-        expect(result.applied).toBe(false);
-        expect(result.game).toEqual(open);
+      // Repairs B, C and D lead to incidents that have no content yet; in the last incident they end the game, so
+      // they could be applied (tested below).
+      if (i < 2) {
+        for (const choice of [1, 2, 3]) {
+          const result = await engine.act(await optionFor(engine, from, choice));
+          expect(result.applied).toBe(false);
+          expect(result.game).toEqual(open);
+        }
       }
       expect(await status(() => engine.act('option-9'))).toBe(400);
       expect(sim.calls).toEqual([]);
@@ -182,7 +190,7 @@ describe('path A -> A -> A', () => {
       const chosen = await optionFor(engine, from, 0);
       expect((await engine.act(chosen)).applied).toBe(true);
       expect(sim.calls).toEqual([['state', states[to]]]);
-      expect(await game(engine)).toMatchObject({ phase: 'recovering', appliedOptionId: chosen, recovery: watchOf(incidentId, states[from], states[to]), outcome: null, mended: false });
+      expect(await game(engine)).toMatchObject({ phase: 'recovering', appliedOptionId: chosen, recovery: watchOf(from, states[from], states[to]), outcome: null, mended: false });
       expect(open.recovery).toBeNull();
       expect(await status(() => engine.proceed())).toBe(409);
 
@@ -198,13 +206,14 @@ describe('path A -> A -> A', () => {
       expect(await game(engine)).toMatchObject({ phase: 'recovering', mended: true, outcome: null });
       const call = await engine.close();
       expect(call).toMatchObject({ closed: true, unsettled: [], game: { phase: 'closed', mended: true } });
-      expect(call.game!.outcome).toMatchObject({ verdict: 'stable', next: stories[incidentId].next });
+      expect(call.game!.outcome).toMatchObject({ verdict: 'stable', next: stories[from].next });
       expect(call.game!.outcome!.readings).toHaveLength(3);
       expect(await status(() => engine.close())).toBe(409);
 
       sim.calls.length = 0;
       await engine.proceed();
-      expect(sim.calls).toEqual(i < 2 ? [['scenario', `incident-${i + 2}`]] : []);
+      // Each next incident opens on a new run, from the system as the player left it.
+      expect(sim.calls).toEqual(i < 2 ? [['start', openingRun(situation(to), false, states[to], seedOf(i + 1))]] : []);
     }
 
     expect(await game(engine)).toMatchObject({ phase: 'finished', incidentNumber: 3, outcome: null, recovery: null });
@@ -272,7 +281,7 @@ describe('the story', () => {
     metrics.settled = true;
     await game(engine);
     clock += 60_000;
-    const { reviews, reviewsAfterRecovery } = stories['incident-01'];
+    const { reviews, reviewsAfterRecovery } = stories['n-root'];
     const texts = (await game(engine)).incident.reviews.map((r) => r.text);
     expect(texts.slice(0, 2)).toEqual([...reviewsAfterRecovery].reverse().map((r) => r.text));
     // Long after, the later complaints of a shop that stayed broken never arrive.
@@ -285,8 +294,8 @@ describe('the story', () => {
     for (const [id, { repairs: _repairs, note: _note, ...told }] of Object.entries(stories)) {
       expect(JSON.stringify(told), id).not.toMatch(/leak|memory|heap|\bOOM\b|restart|crash|index|\bquery|\block|transaction|rollback|hotfix/i);
     }
-    const { repairs, next } = stories['incident-01'];
-    const watch = watchOf('incident-01', states['n-root'], states['n-A']);
+    const { repairs, next } = stories['n-root'];
+    const watch = watchOf('n-root', states['n-root'], states['n-A']);
     const hidden = [...Object.values(repairs), watch.summary, ...watch.checks.map((c) => c.text), next!];
     const engine = newEngine();
     await engine.start();
@@ -342,7 +351,7 @@ describe('keeping the place', () => {
 
   it('starts without a game when the saved one cannot be read', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    for (const broken of ['{ half', '{"version":1,"step":7}', '{"version":4,"runId":"r","step":1,"phase":"investigating","openedAtMs":[1],"reports":[],"repairs":[],"earlyCalls":[],"recoveries":[],"closures":[]}', 'null']) {
+    for (const broken of ['{ half', '{"version":1,"step":7}', '{"version":6,"runId":"r","runs":[],"node":"n-A","step":1,"phase":"investigating","openedAtMs":[1],"reports":[],"repairs":[],"earlyCalls":[],"recoveries":[],"closures":[]}', 'null']) {
       writeFileSync(saveFile(), broken);
       expect(await newEngine().view(), broken).toEqual({ game: null });
     }
@@ -506,6 +515,181 @@ describe('closing the incident', () => {
   });
 });
 
+describe('following the tree', () => {
+  /** Plays to the last incident with repair A, then applies the given repair there. */
+  async function lastIncident(choice: number) {
+    const engine = newEngine();
+    await engine.start();
+    for (const { incidentId, from, cause } of WALK.slice(0, 2)) {
+      engine.report(incidentId, cause);
+      await engine.act(await optionFor(engine, from, 0));
+      await closeAndContinue(engine);
+    }
+    engine.report('incident-03', 'application.payment_in_transaction');
+    sim.calls.length = 0;
+    expect((await engine.act(await optionFor(engine, 'n-AA', choice))).applied).toBe(true);
+    return engine;
+  }
+
+  it('applies any repair of the last incident, and ends on the node it leads to', async () => {
+    for (const [choice, end] of [[1, 'n-AAB'], [2, 'n-AAC'], [3, 'n-AAD']] as const) {
+      const engine = await lastIncident(choice);
+      expect(sim.calls).toEqual([['state', states[end]]]);
+      metrics.reading = TROUBLED;
+      await engine.skip();
+      metrics.reading = null;
+      await engine.proceed();
+      const { debrief } = await game(engine);
+      expect(debrief!.rating).toBe(design.nodes[end].assessment!.localTier);
+      expect(debrief!.incidents[2]).toMatchObject({ action: design.nodes['n-AA'].choices[choice].title, verdict: 'still-failing' });
+    }
+  });
+
+  it('keeps a repair unavailable until the incident it leads to has content', async () => {
+    const engine = newEngine();
+    await engine.start();
+    engine.report('incident-01', 'application.memory_leak');
+    // B leads to n-B, which has no story yet.
+    expect(design.nodes['n-root'].choices[1].target).toBe('n-B');
+    expect((await engine.act(await optionFor(engine, 'n-root', 1))).applied).toBe(false);
+  });
+
+  it('drops a saved game whose node is no longer that incident of the design', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const engine = newEngine();
+    await engine.start();
+    const saved = fileStore(saveFile()).load()!;
+    fileStore(saveFile()).save({ ...saved, node: 'n-A' });
+    expect(await newEngine().view()).toEqual({ game: null });
+  });
+});
+
+describe('skipping ahead', () => {
+  async function recovering() {
+    const engine = newEngine();
+    await engine.start();
+    engine.report('incident-01', 'application.memory_leak');
+    await engine.act(await optionFor(engine, 'n-root', 0));
+    sim.calls.length = 0;
+    return engine;
+  }
+  const saved = () => fileStore(saveFile()).load()!;
+
+  it('closes the incident on a new run whose history holds the repair and what came of it', async () => {
+    const engine = await recovering();
+    const answer = await engine.skip();
+    expect(sim.calls).toEqual([['start', skipRun(situation('n-root'), true, states['n-root'], states['n-A'], seedOf(1))]]);
+    expect(skipRun(situation('n-root'), true, states['n-root'], states['n-A'], 1).steps.map((s) => s.atMinutesAgo)).toEqual([21, SKIP_AFTER_MIN]);
+    expect(answer).toMatchObject({ closed: true, unsettled: [], game: { runId: 'r-fake-2', phase: 'closed', mended: true, outcome: { verdict: 'stable' } } });
+    expect(saved().runs.map((r) => r.runId)).toEqual(['r-fake-1', 'r-fake-2']);
+    expect(saved().closures[0]).toMatchObject({ how: 'skipped', runId: 'r-fake-2', verdict: 'stable' });
+    // The incident as it ended lies in the new run: from before the repair, until now.
+    expect(clock - saved().closures[0].fromMs).toBeGreaterThan(SKIP_AFTER_MIN * 60_000);
+    expect(saved().earlyCalls).toEqual([]);
+  });
+
+  it('closes with what the history shows when it does not settle', async () => {
+    const engine = await recovering();
+    metrics.settled = false;
+    expect(await engine.skip()).toMatchObject({ closed: true, game: { phase: 'closed', mended: false, outcome: { verdict: 'still-failing' } } });
+  });
+
+  it('can follow some live watching, and is refused before a repair or after closing', async () => {
+    const fresh = newEngine();
+    await fresh.start();
+    expect(await status(() => fresh.skip())).toBe(409);
+    const engine = await recovering();
+    clock += 30_000;
+    expect((await engine.close()).closed).toBe(false);
+    expect((await engine.skip()).closed).toBe(true);
+    expect(await status(() => engine.skip())).toBe(409);
+    expect(await status(() => engine.close())).toBe(409);
+  });
+
+  it('goes on to the next incident like a live close, and the result says it was skipped', async () => {
+    const engine = await recovering();
+    await engine.skip();
+    await engine.proceed();
+    expect(await game(engine)).toMatchObject({ incidentId: 'incident-02', phase: 'investigating', runId: 'r-fake-3' });
+    for (const { incidentId, from, cause } of WALK.slice(1)) {
+      engine.report(incidentId, cause);
+      await engine.act(await optionFor(engine, from, 0));
+      await engine.skip();
+      await engine.proceed();
+    }
+    const { debrief } = await game(engine);
+    expect(debrief!.incidents.map((i) => i.skipped)).toEqual([true, true, true]);
+    expect(debrief!.incidents.every((i) => i.verdict === 'stable')).toBe(true);
+  });
+
+  it('moves the story on past the repair: the shop works again, long ago', async () => {
+    const engine = await recovering();
+    clock += 30_000;
+    const answer = await engine.skip();
+    expect(answer.game!.outcome!.how).toBe('skipped');
+    const { reviewsAfterRecovery, reviews } = stories['n-root'];
+    const shown = answer.game!.incident.reviews;
+    const after = shown.filter((r) => reviewsAfterRecovery.some((x) => x.text === r.text));
+    expect(after).toHaveLength(reviewsAfterRecovery.length);
+    // About fifteen minutes after the repair, and the shop worked again about three minutes after it.
+    for (const r of after) expect(r.minutesAgo).toBeGreaterThanOrEqual(10);
+    // The complaints that would have come after the recovery never arrived.
+    for (const r of reviews.filter((x) => x.atSec > 600)) expect(shown.map((x) => x.text)).not.toContain(r.text);
+    expect(Number(answer.game!.incident.reported.split(' ')[0])).toBeGreaterThan(SKIP_AFTER_MIN);
+  });
+
+  it('shows the shop as the skip found it, even if it looked mended before', async () => {
+    const engine = await recovering();
+    clock += SETTLED_MS;
+    expect((await game(engine)).mended).toBe(true);
+    metrics.reading = { ...HEALTHY, failedCheckouts: 0.8 };
+    expect(await engine.skip()).toMatchObject({ game: { mended: false, outcome: { verdict: 'still-failing' } } });
+    expect(saved().recoveries).toEqual([]);
+  });
+
+  it('says what the player is waiting for while the run is written', async () => {
+    const engine = await recovering();
+    const waits: unknown[] = [];
+    const write = sim.startRun;
+    sim.startRun = async (run) => {
+      waits.push((await engine.view()).game!.writing);
+      return write(run);
+    };
+    await engine.skip();
+    await engine.proceed();
+    expect(waits).toEqual(['skip', 'next']);
+    expect((await game(engine)).writing).toBeNull();
+  });
+
+  it('does not call the simulation lost when a run is begun while it is being asked', async () => {
+    const engine = await recovering();
+    const health = sim.health;
+    let release!: () => void;
+    // The first question is answered only after the skip has switched runs.
+    sim.health = () => new Promise((resolve) => (release = () => resolve({ running: false, runId: null })));
+    const looking = engine.view();
+    sim.health = health;
+    await engine.skip();
+    release();
+    expect((await looking).game!.simulation).toBe('ok');
+  });
+
+  it('keeps the game going while the new run is written', async () => {
+    const engine = await recovering();
+    let seen: unknown;
+    const write = sim.startRun;
+    sim.startRun = async (run) => {
+      // The generator reports no run of this game while it writes the history.
+      sim.runId = null;
+      seen = (await engine.view()).game!.simulation;
+      return write(run);
+    };
+    await engine.skip();
+    expect(seen).toBe('ok');
+    expect((await game(engine)).simulation).toBe('ok');
+  });
+});
+
 describe('the result', () => {
   /** Plays all three incidents: a wrong, a close and the right report, one early call, then closing. */
   async function playThrough(engine: Engine) {
@@ -532,15 +716,16 @@ describe('the result', () => {
     expect(debrief!.finishedAtMs - debrief!.startedAtMs).toBe(3 * (40_000 + SETTLED_MS));
     expect(debrief!.incidents).toHaveLength(3);
     for (const [i, incident] of debrief!.incidents.entries()) {
-      const { cause, from, incidentId } = WALK[i];
+      const { cause, from } = WALK[i];
       expect(incident).toMatchObject({
-        title: stories[incidentId].title,
+        title: stories[from].title,
         cause: design.designMeta.diagnosisDefinitions[cause].label,
         firstTry: false,
         closeCauses: [design.designMeta.diagnosisDefinitions['database.pool_wait'].label],
         action: design.nodes[from].choices[0].title,
         toDiagnosisSec: 40,
         toCloseSec: SETTLED_MS / 1000,
+        skipped: false,
         verdict: 'stable',
         earlyCalls: 1,
         requests: { total: 1000, failed: 50 },
@@ -564,7 +749,8 @@ describe('the result', () => {
     await engine.view();
     const totals = asked.filter(([expr]) => !expr.includes('error_type'));
     expect(totals).toHaveLength(3);
-    for (const [expr] of totals) expect(expr).toContain(`[${40 + SETTLED_MS / 1000}s]`);
+    // The incident's history begins before it is opened.
+    for (const [expr] of totals) expect(expr).toContain(`[${OPEN_LEAD_MIN * 60 + 40 + SETTLED_MS / 1000}s]`);
     expect(new Set(totals.map(([, at]) => at)).size).toBe(3);
     // Asked once: a complete result is kept.
     await engine.view();
@@ -641,7 +827,7 @@ describe('against the generator', () => {
       spans() {}
     })();
     const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(now), sink });
-    const run = await runner.start({ ...GAME_RUN, state: states['n-root'], scenario: 'incident-1' });
+    const run = await runner.start({ ...openingRun(situation('n-root'), true, states['n-root'], seedOf(0)) });
     runner.stop();
     expect(run.ok).toBe(true);
 
@@ -652,7 +838,13 @@ describe('against the generator', () => {
   });
 
   it('starts a run and plays the path through its control API', async () => {
-    const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(Date.UTC(2026, 10, 23, 12)), sink: new MemorySink() });
+    // Only the system's state is checked here; keeping a whole run's telemetry would only slow it down.
+    const sink = new (class extends MemorySink {
+      metrics() {}
+      spans() {}
+      logs() {}
+    })();
+    const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(Date.UTC(2026, 10, 23, 12)), sink });
     const server = createApi(runner);
     const base = await listen(server);
     try {

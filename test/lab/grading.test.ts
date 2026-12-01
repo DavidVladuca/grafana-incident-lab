@@ -8,11 +8,11 @@ import { diagnosisCategories } from '../../src/data/diagnoses.ts';
 
 const grade = createGrader(fileURLToPath(new URL('../../grafana_incident_tree_FINAL_ARCHITECTURE.json', import.meta.url)));
 const ids = diagnosisCategories.flatMap((c) => c.entries.map((e) => e.id));
-const results = ids.map((id) => grade('incident-01', id)!);
+const results = ids.map((id) => grade('n-root', id)!);
 const withVerdict = (verdict: string) => results.filter((r) => r.verdict === verdict).map((r) => r.diagnosisId).sort();
 
 describe('Incident 3 grading', () => {
-  const third = ids.map((id) => grade('incident-03', id)!);
+  const third = ids.map((id) => grade('n-AA', id)!);
   const verdicts = (verdict: string) => third.filter((r) => r.verdict === verdict).map((r) => r.diagnosisId).sort();
 
   it('accepts only the call inside the transaction, and calls its trigger, consequences and latent faults close', () => {
@@ -43,7 +43,7 @@ describe('Incident 3 grading', () => {
 });
 
 describe('Incident 2 grading', () => {
-  const second = ids.map((id) => grade('incident-02', id)!);
+  const second = ids.map((id) => grade('n-A', id)!);
   const verdicts = (verdict: string) => second.filter((r) => r.verdict === verdict).map((r) => r.diagnosisId).sort();
 
   it('accepts only the missing index, and calls its symptoms and trigger close', () => {
@@ -90,9 +90,10 @@ describe('Incident 1 grading', () => {
     }
   });
 
-  it('rejects unknown incidents and problems', () => {
-    expect(grade('incident-04', 'application.memory_leak')).toBeNull();
-    expect(grade('incident-01', 'toString')).toBeNull();
+  it('rejects unknown nodes, nodes without feedback, and unknown problems', () => {
+    expect(grade('n-ZZ', 'application.memory_leak')).toBeNull();
+    expect(grade('n-B', 'application.memory_leak')).toBeNull();
+    expect(grade('n-root', 'toString')).toBeNull();
     expect(grade('constructor', 'application.memory_leak')).toBeNull();
   });
 });

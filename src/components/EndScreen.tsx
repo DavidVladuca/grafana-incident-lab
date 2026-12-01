@@ -1,7 +1,6 @@
 import { ArrowUpRight, RotateCcw, ShieldAlert } from 'lucide-react';
-import { grafanaRunUrl } from '../game/services';
+import { grafanaUrlAt } from '../game/services';
 import type { Debrief, IncidentDebrief } from '../game/session';
-import { LabLogo } from './LabLogo';
 import { verdictNames } from './ReportResult';
 import { healthVerdictNames } from '../data/verdicts';
 
@@ -28,7 +27,7 @@ function IncidentCard({ index, incident }: { index: number; incident: IncidentDe
     ['Cause', incident.cause],
     ['Action', incident.action],
     ['Cause found after', duration(incident.toDiagnosisSec)],
-    ['Closed after', duration(incident.toCloseSec)],
+    ['Closed', incident.skipped ? 'Skipped ahead 15 minutes' : `Watched live, after ${duration(incident.toCloseSec)}`],
     ['Early calls', number(incident.earlyCalls)],
     ['Failed requests', requestsText(incident.requests)],
     ['Result at closing', healthVerdictNames[incident.verdict ?? 'unknown']],
@@ -59,6 +58,10 @@ function IncidentCard({ index, incident }: { index: number; incident: IncidentDe
       {incident.closeCauses.length > 0 && (
         <p className="debrief__note">Also true here, though not the cause: {incident.closeCauses.join(', ')}.</p>
       )}
+      <a className="debrief__link" href={grafanaUrlAt(incident.review)} target="_blank" rel="noopener noreferrer">
+        Review in Grafana
+        <ArrowUpRight size={14} strokeWidth={2} />
+      </a>
     </section>
   );
 }
@@ -119,16 +122,6 @@ export function EndScreen({ debrief, onPlayAgain, starting, error }: EndScreenPr
         </section>
 
         <div className="debrief__actions">
-          <a
-            className="grafana-btn debrief__grafana"
-            href={grafanaRunUrl(debrief.runId, debrief.startedAtMs, debrief.finishedAtMs)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <LabLogo size={18} className="grafana-btn__logo" />
-            <span className="grafana-btn__label">Review in Grafana</span>
-            <ArrowUpRight size={20} strokeWidth={2} />
-          </a>
           <button className="start__btn" onClick={onPlayAgain} disabled={starting}>
             <RotateCcw size={17} strokeWidth={1.8} />
             <span>{starting ? 'Preparing the shop…' : 'Play again'}</span>

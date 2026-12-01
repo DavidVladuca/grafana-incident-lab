@@ -4,8 +4,8 @@ import type { ActionResponse, CloseResponse, GameResponse } from './session';
 const TIMEOUT_MS = 5000;
 /** Changing the simulation can take the game server a little longer. */
 const CHANGE_TIMEOUT_MS = 20_000;
-/** Starting a game generates the history of a new run first. */
-const START_TIMEOUT_MS = 100_000;
+/** Starting a game, skipping ahead and opening the next incident generate the history of a new run first. */
+const START_TIMEOUT_MS = 240_000;
 
 export async function request<T>(path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
   const res = await fetch(`/game${path}`, {
@@ -28,4 +28,6 @@ export const applyAction = (optionId: string) => request<ActionResponse>('/actio
 
 export const closeIncident = () => request<CloseResponse>('/close', {}, CHANGE_TIMEOUT_MS);
 
-export const continueGame = () => request<GameResponse>('/continue', {}, CHANGE_TIMEOUT_MS);
+export const skipAhead = () => request<CloseResponse>('/skip', {}, START_TIMEOUT_MS);
+
+export const continueGame = () => request<GameResponse>('/continue', {}, START_TIMEOUT_MS);

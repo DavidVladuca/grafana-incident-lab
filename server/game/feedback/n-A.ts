@@ -120,4 +120,4 @@ const ruledOut: Record<string, FeedbackItem> = {
   'payment.reconciliation_backlog': { label: 'shop-api → Payments awaiting reconciliation', text: 'Unmatched payments are not piling up.' },
 };
 
-export const incident02 = feedbackFor({ correct, close, lookElsewhere, ruledOut });
+export const nA = feedbackFor({ correct, close, lookElsewhere, ruledOut });

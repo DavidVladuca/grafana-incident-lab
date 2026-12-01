@@ -29,6 +29,11 @@ storage:
 
 overrides:
   defaults:
+    # A new run writes up to 25 minutes of history in about 20 seconds (the game's time skip). With the default limit
+    # on traces in progress, Tempo silently discards whole minutes of them (tempo_discarded_spans_total, reason
+    # live_traces_exceeded).
+    ingestion:
+      max_traces_per_user: 200000
     metrics_generator:
       processors: [service-graphs, span-metrics]
     compaction:

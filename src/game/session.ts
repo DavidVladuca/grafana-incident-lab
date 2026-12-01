@@ -62,6 +62,8 @@ export interface HealthReading {
 
 /** A closed incident. */
 export interface Outcome {
+  /** Watched live, or skipped ahead past the repair. */
+  how: 'live' | 'skipped';
   /** null when the metrics held nothing to judge. */
   verdict: HealthVerdict | null;
   readings: HealthReading[];
@@ -84,6 +86,10 @@ export interface IncidentDebrief {
   toDiagnosisSec: number;
   /** From the repair to closing the incident. */
   toCloseSec: number;
+  /** Closed by skipping ahead rather than by watching it live. */
+  skipped: boolean;
+  /** The run and the stretch of time that show the incident in Grafana. */
+  review: { runId: string; fromMs: number; toMs: number };
   /** How the shop did when it was closed. */
   verdict: HealthVerdict | null;
   readings: HealthReading[];
@@ -124,6 +130,8 @@ export interface Game {
   outcome: Outcome | null;
   /** The trouble is over for customers: the shop works again. */
   mended: boolean;
+  /** The player is waiting while a new run is written: skipping ahead, or opening the next incident. */
+  writing: 'skip' | 'next' | null;
   /** Set once the game is finished. */
   debrief: Debrief | null;
   simulation: SimulationStatus;

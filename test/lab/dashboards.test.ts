@@ -126,8 +126,11 @@ describe('player dashboards', () => {
         expect(d.refresh).toBe('10s');
         expect(d.editable).toBe(false);
         expect(d.tags).toContain('wintergear');
-        expect(d.templating.list).toHaveLength(1);
-        expect(d.templating.list[0]).toMatchObject({ name: 'run', hide: 2 });
+        // The run that is live, and the pin that narrows it to one run.
+        expect(d.templating.list).toHaveLength(2);
+        expect(d.templating.list[0]).toMatchObject({ name: 'pin', type: 'textbox', hide: 2, query: 'r-.*' });
+        expect(d.templating.list[1]).toMatchObject({ name: 'run', hide: 2 });
+        expect(d.templating.list[1].definition).toContain('lab_run_id=~"$pin"');
         expect(new Set(panels.map((p) => p.id)).size).toBe(panels.length);
         expect(panels.filter((p) => p.type !== 'row').length).toBeGreaterThan(2);
       });

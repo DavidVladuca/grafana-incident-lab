@@ -1,5 +1,5 @@
 import { ArrowUpRight, Clock3, SquareArrowUpRight, Star, UserRound } from 'lucide-react';
-import { useGrafanaUrl } from '../game/services';
+import { grafanaUrl } from '../game/services';
 import type { Incident, Review } from '../game/session';
 import { LabLogo } from './LabLogo';
 
@@ -40,7 +40,6 @@ function ReviewItem({ review }: { review: Review }) {
 }
 
 export function IncidentPanel({ number, incident }: { number: number; incident: Incident }) {
-  const grafanaUrl = useGrafanaUrl();
 
   return (
     <aside className="incident">
@@ -69,7 +68,7 @@ export function IncidentPanel({ number, incident }: { number: number; incident: 
         <dd>{incident.affects}</dd>
       </dl>
 
-      <a className="grafana-btn" href={grafanaUrl} target="_blank" rel="noopener noreferrer">
+      <a className="grafana-btn" href={grafanaUrl()} target="_blank" rel="noopener noreferrer">
         <LabLogo size={18} className="grafana-btn__logo" />
         <span className="grafana-btn__label">Open Grafana</span>
         <ArrowUpRight size={20} strokeWidth={2} />

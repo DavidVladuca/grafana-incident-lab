@@ -64,6 +64,26 @@ export async function assessClosing(sources: Sources, change: Change, nowMs: num
   return { settled, canClose: settled || overdue, waiting, health, verdict };
 }
 
+/** How often, and how many times, a skip reads the new history before it closes the incident with what it shows. */
+export const SKIP_READ_EVERY_MS = 5_000;
+export const SKIP_READS = 9;
+/** After a new history, its newest samples may still be on their way to the stores. */
+export const INGEST_MS = 10_000;
+
+/**
+ * Reads a skipped incident from its new history, whose repair lies well back, until it has settled; after a while,
+ * whatever it shows then. null: the telemetry could never be read.
+ */
+export async function assessSkipped(sources: Sources, change: Change, now: () => number, sleep: (ms: number) => Promise<void>): Promise<ClosingState | null> {
+  await sleep(INGEST_MS);
+  let state: ClosingState | null = null;
+  for (let read = 1; ; read++) {
+    state = await assessClosing(sources, change, now() - INGEST_MS).catch((error: unknown) => (console.error(error), state));
+    if ((state?.settled && state.verdict) || read === SKIP_READS) return state;
+    await sleep(SKIP_READ_EVERY_MS);
+  }
+}
+
 function percent(share: number): string {
   const value = 100 * share;
   return value > 0 && value < 0.1 ? 'under 0.1%' : `${value.toFixed(1)}%`;

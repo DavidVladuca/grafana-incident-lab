@@ -26,37 +26,17 @@ async function check(url: string, healthy: (body: Record<string, unknown>) => bo
 declare const __GRAFANA_URL__: string;
 
 /**
- * Address of the player's overview dashboard, scoped to the current run. Follows the run while the calling component
- * is shown; until a run is known, the dashboard picks the newest one itself.
+ * Address of the player's overview dashboard. The dashboards show the run that is live at the end of their time range
+ * by themselves, so an open tab follows the game from run to run.
  */
-export function useGrafanaUrl(): string {
-  const [runId, setRunId] = useState<string | null>(null);
+export const grafanaUrl = (): string => `${__GRAFANA_URL__}/d/wg-overview`;
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: number | undefined;
-    const poll = async () => {
-      await check('/status/telemetry', (body) => {
-        if (!stopped && typeof body.runId === 'string') setRunId(body.runId);
-        return true;
-      });
-      if (!stopped) timer = window.setTimeout(poll, POLL_MS);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, []);
-
-  const query = runId ? `?var-run=${encodeURIComponent(runId)}` : '';
-  return `${__GRAFANA_URL__}/d/wg-overview${query}`;
-}
-
-/** The overview dashboard of a finished game: its run, over the time it was played and a few minutes before. */
-export function grafanaRunUrl(runId: string, fromMs: number, toMs: number): string {
-  const before = 5 * 60_000;
-  return `${__GRAFANA_URL__}/d/wg-overview?var-run=${encodeURIComponent(runId)}&from=${fromMs - before}&to=${toMs}`;
+/**
+ * The overview dashboard over one incident of a finished game: its run, pinned with the dashboards' `pin` variable
+ * (a later run's history covers the same minutes), over the time that shows it.
+ */
+export function grafanaUrlAt({ runId, fromMs, toMs }: { runId: string; fromMs: number; toMs: number }): string {
+  return `${__GRAFANA_URL__}/d/wg-overview?var-pin=${encodeURIComponent(runId)}&from=${fromMs}&to=${toMs}`;
 }
 
 /** Polls both services for as long as the calling component is shown. */

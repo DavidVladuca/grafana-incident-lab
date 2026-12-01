@@ -23,6 +23,52 @@ export function previousState(start: SystemState): SystemState {
   return { ...start, release: 'legacy', memoryLeak: false };
 }
 
+/** A change in a run's history: `atMinutesAgo` minutes before now, the system state, the scenario or both change. */
+export interface HistoryStep {
+  atMinutesAgo: number;
+  state?: SystemState;
+  scenario?: Scenario;
+}
+
+function scenarioOf(input: unknown, errors: string[], where: string): Scenario | undefined {
+  if (typeof input === 'string') {
+    const s = presetScenario(input);
+    if (!s) errors.push(`${where}: unknown preset "${input}"`);
+    return s ?? undefined;
+  }
+  const v = validateScenario(input);
+  if (v.ok) return v.value;
+  errors.push(...v.errors.map((e) => `${where}: ${e}`));
+  return undefined;
+}
+
+/** The steps of a history, oldest first. Each changes something, at a distinct time inside the backfill. */
+function stepsOf(input: unknown, backfillMin: number, errors: string[]): HistoryStep[] {
+  if (!Array.isArray(input) || input.length === 0) {
+    errors.push('steps must be a non-empty list');
+    return [];
+  }
+  const steps: HistoryStep[] = [];
+  input.forEach((raw: unknown, i) => {
+    const where = `steps[${i}]`;
+    const s = raw as Record<string, unknown> | null;
+    if (!s || typeof s !== 'object') return void errors.push(`${where} must be an object`);
+    const at = s.atMinutesAgo;
+    if (typeof at !== 'number' || !(at > 0 && at <= backfillMin)) errors.push(`${where}.atMinutesAgo must be a number in (0, backfillMinutes]`);
+    const step: HistoryStep = { atMinutesAgo: at as number };
+    if (s.state !== undefined) {
+      const v = validateState(s.state);
+      if (v.ok) step.state = v.value;
+      else errors.push(...v.errors.map((e) => `${where}.state: ${e}`));
+    }
+    if (s.scenario !== undefined) step.scenario = scenarioOf(s.scenario, errors, `${where}.scenario`);
+    if (s.state === undefined && s.scenario === undefined) errors.push(`${where} changes nothing: give a state, a scenario or both`);
+    if (i > 0 && typeof at === 'number' && !(at < steps[i - 1].atMinutesAgo)) errors.push(`${where}.atMinutesAgo must be less than the step before`);
+    steps.push(step);
+  });
+  return steps;
+}
+
 export function newRunId(nowMs: number): string {
   const d = new Date(nowMs);
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -55,9 +101,11 @@ export class Runner {
   }
 
   /**
-   * Start a new run. Body: { seed?, state?, scenario?, backfillMinutes?, leadMinutes?, runId? }.
+   * Start a new run. Body: { seed?, state?, scenario?, backfillMinutes?, leadMinutes?, steps?, runId? }.
    * `leadMinutes` is the part of the backfill that already runs the starting state, so a fault that builds up
-   * slowly is visible from the first moment.
+   * slowly is visible from the first moment; before it the history runs the previous release at baseline traffic.
+   * `steps` instead writes a history of several changes: it starts with `state` and `scenario` as given, and each
+   * step changes them `atMinutesAgo` minutes before now (the game's time skip).
    */
   async start(body: Record<string, unknown>): Promise<Validation<Record<string, unknown>>> {
     const errors: string[] = [];
@@ -68,20 +116,17 @@ export class Runner {
       else errors.push(...v.errors.map((e) => `state: ${e}`));
     }
     let scenario = this.defaults.scenario ?? presetScenario('incident-1')!;
-    if (typeof body.scenario === 'string') {
-      const s = presetScenario(body.scenario);
-      if (s) scenario = s;
-      else errors.push(`scenario: unknown preset "${body.scenario}"`);
-    } else if (body.scenario !== undefined) {
-      const v = validateScenario(body.scenario);
-      if (v.ok) scenario = v.value;
-      else errors.push(...v.errors.map((e) => `scenario: ${e}`));
-    }
+    if (body.scenario !== undefined) scenario = scenarioOf(body.scenario, errors, 'scenario') ?? scenario;
     const bf = body.backfillMinutes ?? this.defaults.backfillMinutes ?? 20;
     if (typeof bf !== 'number' || !(bf >= 0 && bf <= MAX_BACKFILL_MIN)) errors.push(`backfillMinutes must be a number between 0 and ${MAX_BACKFILL_MIN}`);
     const lead = body.leadMinutes ?? 0;
     if (typeof lead !== 'number' || !(lead >= 0 && lead <= (typeof bf === 'number' ? bf : 0))) errors.push('leadMinutes must be a number between 0 and backfillMinutes');
     if (body.seed !== undefined && typeof body.seed !== 'number' && typeof body.seed !== 'string') errors.push('seed must be a number or a string');
+    let steps: HistoryStep[] | null = null;
+    if (body.steps !== undefined) {
+      if (body.leadMinutes !== undefined) errors.push('give either leadMinutes or steps');
+      steps = stepsOf(body.steps, typeof bf === 'number' ? bf : 0, errors);
+    }
     if (errors.length) return { ok: false, errors };
 
     this.stop();
@@ -94,17 +139,26 @@ export class Runner {
     const runId = typeof body.runId === 'string' ? body.runId : newRunId(now);
     this.currentRunId = runId;
 
+    // Without steps, the history before the lead is the previous release at baseline traffic.
+    const withLead = !steps && backfillMin > 0;
     const engine = new Engine({
       seed,
       runId,
-      state: backfillMin > 0 ? previousState(state) : state,
-      scenario: backfillMin > 0 ? presetScenario('baseline')! : scenario,
+      state: withLead ? previousState(state) : state,
+      scenario: withLead ? presetScenario('baseline')! : scenario,
       startMs,
       sink: this.sink,
     });
     this.engine = engine;
-    if (backfillMin > 0) {
-      const upToNow = () => Math.floor(this.clock.now() / dt) * dt;
+    const upToNow = () => Math.floor(this.clock.now() / dt) * dt;
+    if (steps) {
+      for (const step of steps) {
+        await engine.advanceTo(Math.floor((now - step.atMinutesAgo * 60_000) / dt) * dt, 20);
+        if (step.state) engine.applyState(step.state, engine.lastTickEnd);
+        if (step.scenario) engine.applyScenario(step.scenario);
+      }
+      await engine.advanceTo(upToNow(), 20);
+    } else if (backfillMin > 0) {
       await engine.advanceTo(leadMin > 0 ? Math.floor((now - leadMin * 60_000) / dt) * dt : upToNow(), 20);
       // Incident 1's "new deployment goes live" is a real, visible deploy in the data.
       engine.applyState(state, engine.lastTickEnd);
@@ -112,7 +166,7 @@ export class Runner {
       if (leadMin > 0) await engine.advanceTo(upToNow(), 20);
     }
     this.startLoop(engine);
-    return { ok: true, value: { runId, seed, state, scenario, backfillMinutes: backfillMin, leadMinutes: leadMin, startedAt: new Date(startMs).toISOString(), transitions: engine.status().transitions } };
+    return { ok: true, value: { runId, seed, state: engine.state, scenario: engine.scenario, backfillMinutes: backfillMin, leadMinutes: leadMin, startedAt: new Date(startMs).toISOString(), transitions: engine.status().transitions } };
   }
 
   private startLoop(engine: Engine): void {

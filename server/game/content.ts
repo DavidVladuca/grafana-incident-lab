@@ -1,9 +1,11 @@
-// The story of each incident as the player reads it. Until the problem is found it describes what customers notice,
-// never the cause. It lives here, not in the lab, so that the browser only gets what the player has reached.
+// The story of each incident as the player reads it, by design node. Until the problem is found it describes what
+// customers notice, never the cause. It lives here, not in the lab, so that the browser only gets what the player has
+// reached. A node can be played once it has a story here and feedback texts in feedback/ (see playable).
 import type { Recovery } from '../../src/game/session.ts';
 import type { SystemState } from '../../src/sim/contract.ts';
 import { changedSettings, type Setting } from './effects.ts';
-import type { Action } from './path.ts';
+import { hasFeedback } from './grade.ts';
+import { situationOf, type Action, type Design } from './path.ts';
 
 export interface StoryReview {
   initials: string;
@@ -24,6 +26,8 @@ export interface Story {
   reviews: StoryReview[];
   /** What each repair changes, without saying what comes of it. */
   repairs: Record<Action, string>;
+  /** Fixed mixed order in which the four repairs are listed, so the right one is not always in one place. */
+  order: readonly Action[];
   /** Something to bear in mind while watching a repair of this incident. */
   note?: { label: string; text: string };
   /** Reviews that arrive once the shop works again; `atSec` counts from that moment. */
@@ -55,6 +59,7 @@ const incident01: Story = {
     C: 'Run twice as many copies of the application.',
     D: 'Give each pod four times as much memory.',
   },
+  order: ['C', 'A', 'D', 'B'],
   reviewsAfterRecovery: [
     { initials: 'TH', color: '#2f7a5a', rating: 4, atSec: 5, text: 'Just placed an order and checkout went straight through.' },
     { initials: 'OG', color: '#7a5a3f', rating: 5, atSec: 35, text: 'Seems to be working normally again. Thanks.' },
@@ -86,6 +91,7 @@ const incident02: Story = {
     C: 'Let each pod open more than twice as many database connections.',
     D: 'Turn away checkout requests above 50 per second.',
   },
+  order: ['B', 'D', 'C', 'A'],
   reviewsAfterRecovery: [
     { initials: 'JM', color: '#2f7a5a', rating: 5, atSec: 5, text: 'Much snappier now. My order went through in seconds.' },
     { initials: 'AN', color: '#7a5a3f', rating: 4, atSec: 45, text: 'Whatever you did, the shop is fine again.' },
@@ -116,6 +122,7 @@ const incident03: Story = {
     C: 'Send payments to the backup provider.',
     D: 'Run twice as many copies of the application.',
   },
+  order: ['A', 'C', 'B', 'D'],
   note: { label: 'shop-api → Payment call latency p95 by provider', text: 'The payment provider is slow and sometimes fails. Judge what your change can fix.' },
   reviewsAfterRecovery: [
     { initials: 'LM', color: '#3f5f8a', rating: 4, atSec: 5, text: 'Orders go through again, though paying still takes a few seconds.' },
@@ -124,13 +131,14 @@ const incident03: Story = {
   next: null,
 };
 
+/** By design node. */
 export const stories: Record<string, Story> = {
-  'incident-01': incident01,
-  'incident-02': incident02,
-  'incident-03': incident03,
+  'n-root': incident01,
+  'n-A': incident02,
+  'n-AA': incident03,
 };
 
-const SUMMARY = 'Watch the change in Grafana. Close the incident once the signals have settled.';
+const SUMMARY = 'Watch the change in Grafana and close the incident once the signals have settled, or skip ahead.';
 
 /** Where each setting shows that its change has taken effect; null: another line covers it. */
 const SETTING_CHECKS: Record<Setting, (next: SystemState) => Recovery['checks'][number] | null> = {
@@ -164,9 +172,18 @@ const overview = {
 };
 
 /** How to follow a repair in Grafana, built from the settings it changes, so it says nothing about the outcome. */
-export function watchOf(incidentId: string, prev: SystemState, next: SystemState): Recovery {
+export function watchOf(node: string, prev: SystemState, next: SystemState): Recovery {
   const lines = changedSettings(prev, next).flatMap((setting) => SETTING_CHECKS[setting](next) ?? []);
   const unique = [...new Map(lines.map((l) => [l.text, l])).values()];
-  const { note } = stories[incidentId];
+  const note = stories[node]?.note;
   return { summary: SUMMARY, checks: [...unique, overview, ...(note ? [note] : [])] };
+}
+
+/**
+ * Whether a repair that leads to \`target\` can be applied: the incident it opens has a story and feedback texts, or it
+ * ends the game on a node the design has assessed. Other repairs still say they are not available yet.
+ */
+export function playable(design: Design, target: string): boolean {
+  if (situationOf(design, target)) return Object.hasOwn(stories, target) && hasFeedback(target);
+  return !!design.nodes[target]?.assessment;
 }
