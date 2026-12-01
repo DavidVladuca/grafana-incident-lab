@@ -16,6 +16,25 @@ async function start(body: Record<string, unknown>) {
 }
 
 describe('backfill', () => {
+  it('says how far the history has got while it is being written, and nothing once it is written', async () => {
+    const sink = new MemorySink();
+    const runner = new Runner({ endpoint: 'http://127.0.0.1:1', clock: new VirtualClock(NOW), sink });
+    expect(runner.writingProgress()).toBeNull();
+    const seen: number[] = [];
+    const flush = sink.flush.bind(sink);
+    sink.flush = async () => {
+      seen.push(runner.writingProgress()!);
+      return flush();
+    };
+    await runner.start({ seed: 'progress', runId: 'r-progress-1', backfillMinutes: 10, steps: [{ atMinutesAgo: 5, scenario: 'incident-1' }] });
+    runner.stop();
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen.every((p) => p >= 0 && p <= 1)).toBe(true);
+    expect(seen).toEqual([...seen].sort((x, y) => x - y));
+    expect(seen.at(-1)!).toBeGreaterThan(0.9);
+    expect(runner.writingProgress()).toBeNull();
+  });
+
   it('starts with 20 minutes of healthy history on the previous release, then rolls out the starting state', async () => {
     const { r, sink, runner } = await start({});
     expect(r.ok).toBe(true);

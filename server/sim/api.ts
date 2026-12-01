@@ -48,7 +48,8 @@ export function createApi(runner: Runner): Server {
     try {
       if (req.method === 'GET' && path === '/health') {
         const ok = runner.loopRunning();
-        return send(res, ok ? 200 : 503, { status: ok ? 'ok' : 'stopped', runId: runner.engine?.runId ?? null });
+        // `writing`: how far a history being written has got (0 to 1), for the game's progress bar.
+        return send(res, ok ? 200 : 503, { status: ok ? 'ok' : 'stopped', runId: runner.engine?.runId ?? null, writing: runner.writingProgress() });
       }
       if (req.method === 'GET' && path === '/state') {
         if (!runner.engine) return send(res, 404, { error: 'no run is active; POST /run first' });

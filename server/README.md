@@ -83,7 +83,7 @@ npm run sim:down
 
 | Method | Path | Does |
 |---|---|---|
-| `GET` | `/health` | `200` while the tick loop runs |
+| `GET` | `/health` | `200` while the tick loop runs; `writing` is how far the history of a run being started has got (0 to 1), else `null` |
 | `POST` | `/run` | `{ seed?, runId?, state?, scenario?, backfillMinutes?, leadMinutes?, steps? }` starts a new run: `backfillMinutes` (0–25) of history, of which the last `leadMinutes` already run the starting state. Or `steps` (the game's time skip): the history starts with `state` and `scenario`, and each step `{ atMinutesAgo, state?, scenario? }` changes them that long before now |
 | `POST` | `/stop` | stops emitting |
 | `GET` | `/state` | run ID, `SystemState`, `Scenario`, last planned transitions, runtime (pods, heap, pools, queues) |

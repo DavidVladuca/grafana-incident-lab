@@ -14,6 +14,8 @@ export interface NewRun {
 export interface Simulator {
   /** The current run, and whether it is emitting. Rejects when the generator cannot be reached. */
   health(): Promise<{ running: boolean; runId: string | null }>;
+  /** How far the history of a run being started has got, from 0 to 1; null when none is being written. */
+  progress(): Promise<number | null>;
   /** Starts a new run and returns its ID. Takes a while: the history is generated first. */
   startRun(run: NewRun): Promise<string>;
   applyState(state: SystemState): Promise<void>;
@@ -46,6 +48,10 @@ export function httpSimulator(baseUrl: string): Simulator {
       // A stopped generator answers 503 with the same body.
       const body = (await (await request('GET', '/health', undefined, HEALTH_TIMEOUT_MS)).json()) as { status?: string; runId?: string | null };
       return { running: body.status === 'ok', runId: body.runId ?? null };
+    },
+    async progress() {
+      const body = (await (await request('GET', '/health', undefined, HEALTH_TIMEOUT_MS)).json()) as { writing?: number | null };
+      return typeof body.writing === 'number' ? body.writing : null;
     },
     async startRun(run) {
       const { runId } = await call('POST', '/run', run, START_TIMEOUT_MS);

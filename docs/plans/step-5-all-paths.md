@@ -313,6 +313,13 @@ What this changes for players: a repair that holds for a few minutes and then cr
 - The 72 other repairs re-measured with the window: the same split as before (17 S, 4 P, 51 F). Of the five repairs flagged earlier, four are settled (`n-D` C and A are F, `n-DB` A is S, `n-AD` B is P); only `n-DC` A depends on the seed, and rule 7 already makes it Still failing.
 - Browser: the overlay, the heading, the four readings and an early close that writes nothing all work. The check found that the lab gave up on a close after 20 s, while one that writes history takes longer; `closeIncident` now waits as long as a start does.
 
+**Afterwards (2026-12-01), the waits:**
+- Measured on the live stack: a written history is readable about 0.4 s after the generator returns, and the 14 one-minute reads take 0.2–0.4 s in all, so reading them in parallel would gain nothing. The fixed 10 s wait before reading was wasted: it is now 2 s (`WRITTEN_SETTLE_MS`), then a read every 2 s until the last minute arrives (up to 15 reads). `INGEST_MS` stays for a live run, whose newest samples really do take a few seconds.
+- What is left of the wait is the generator writing the history: about 8 s for Incident 1, 25–30 s for the 5× traffic of Incidents 2 and 3 on an idle machine, and over 90 s on this one when free memory was near zero.
+- The overlay now shows a progress bar. The generator's `/health` reports `writing` (how far the history has got), the game server passes it on as `writingProgress`, and the lab polls every second while a history is written. Without an answer the bar slides instead.
+- The closing readings sit on one row (four columns; two below 1100 px).
+- A live close was played in the browser after the timeout fix: it finished without error (about 3 minutes on the starved machine, close to the lab's 240 s limit).
+
 **Done when:** each of the 12 built repairs gets its agreed verdict both ways, at whatever moment it is closed and with each of the four seeds; `npm run test:paths` checks it; and the built path is played in the browser once live and once skipped.
 
 ## Afterwards

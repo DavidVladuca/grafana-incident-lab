@@ -234,7 +234,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
     return debrief;
   }
 
-  function present(game: SavedGame, simulation: SimulationStatus, debrief: Debrief | null, shop: ShopReading | null): Game {
+  function present(game: SavedGame, simulation: SimulationStatus, debrief: Debrief | null, shop: ShopReading | null, writingProgress: number | null): Game {
     const { incidentId, node } = at(game);
     const options = game.phase === 'investigating' ? null : listed(game);
     const applied = repairOf(game);
@@ -259,6 +259,7 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
       recovery: game.phase === 'recovering' || game.phase === 'closed' ? watchOf(node, change(game).prev, change(game).next) : null,
       outcome: game.phase === 'closed' && closure ? { how: closure.how, verdict: closure.verdict, readings: readingsOf(closure.health), next: stories[node].next } : null,
       writing,
+      writingProgress,
       mended: !!recoveryOf(game),
       shop,
       debrief,
@@ -278,7 +279,9 @@ export function createGame({ designFile, simulator, metrics, events, store, now 
     // The shop shows the live run as it is; there is none to show while a new one is written, or after the end.
     const shop = game.phase !== 'finished' && status === 'ok' && !writing ? await shopOfRun(game.runId) : null;
     const debrief = game.phase === 'finished' ? await result(game) : null;
-    return { game: present(game, status, debrief, shop) };
+    // How far the generator has got with the history being written; unknown when it cannot say.
+    const writingProgress = writing ? await simulator.progress().catch(() => null) : null;
+    return { game: present(game, status, debrief, shop, writingProgress) };
   }
 
   return {

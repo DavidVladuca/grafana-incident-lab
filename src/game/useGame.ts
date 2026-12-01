@@ -4,6 +4,8 @@ import { applyAction, closeIncident, continueGame, fetchGame, skipAhead, startGa
 import type { ActionResponse, CloseResponse, Game, GameResponse } from './session';
 
 const POLL_MS = 3000;
+/** While a history is being written, the bar follows it more closely. */
+const WRITING_POLL_MS = 1000;
 
 export interface GameState {
   /** undefined until the first answer; null when no game has been started. */
@@ -35,12 +37,17 @@ export function useGame(): GameState {
   // Answers can arrive out of order; only one that was asked for later than the last one shown may replace it.
   const asked = useRef(0);
   const shown = useRef(0);
+  // Polling is quick while the server writes a history (or is asked to), and `kick` polls at once.
+  const quick = useRef(false);
+  const calls = useRef(0);
+  const kick = useRef<() => void>(() => {});
 
   const follow = useCallback(async <T extends GameResponse>(ask: () => Promise<T>) => {
     const turn = ++asked.current;
     const response = await ask();
     if (turn >= shown.current) {
       shown.current = turn;
+      quick.current = !!response.game?.writing || calls.current > 0;
       setGame(response.game);
     }
     return response;
@@ -60,9 +67,11 @@ export function useGame(): GameState {
     let stopped = false;
     let timer: number | undefined;
     const poll = async () => {
+      window.clearTimeout(timer);
       await refresh();
-      if (!stopped) timer = window.setTimeout(poll, POLL_MS);
+      if (!stopped) timer = window.setTimeout(poll, quick.current ? WRITING_POLL_MS : POLL_MS);
     };
+    kick.current = () => void poll();
     void poll();
     return () => {
       stopped = true;
@@ -89,6 +98,10 @@ export function useGame(): GameState {
     async <T extends GameResponse>(ask: () => Promise<T>) => {
       setChanging(true);
       setChangeError(null);
+      // A call may start writing a history: look at once and then often, so the progress shows from the start.
+      calls.current++;
+      quick.current = true;
+      window.setTimeout(() => kick.current(), 400);
       try {
         return await follow(ask);
       } catch (error) {
@@ -96,6 +109,7 @@ export function useGame(): GameState {
         await refresh();
         return null;
       } finally {
+        calls.current--;
         setChanging(false);
       }
     },

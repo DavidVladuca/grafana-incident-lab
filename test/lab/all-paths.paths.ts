@@ -41,6 +41,9 @@ class OfflineLab implements Simulator {
   async health() {
     return { running: true, runId: this.runId };
   }
+  async progress() {
+    return null;
+  }
   async startRun(run: NewRun) {
     const runId = `r-offline-${++this.runs}`;
     this.store.begin(runId);

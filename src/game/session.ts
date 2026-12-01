@@ -149,6 +149,8 @@ export interface Game {
   shop: ShopReading | null;
   /** The player is waiting while a new run is written: skipping ahead, closing, or opening the next incident. */
   writing: 'skip' | 'verdict' | 'next' | null;
+  /** How far the history being written has got, from 0 to 1; null when unknown or nothing is written. */
+  writingProgress: number | null;
   /** Set once the game is finished. */
   debrief: Debrief | null;
   simulation: SimulationStatus;

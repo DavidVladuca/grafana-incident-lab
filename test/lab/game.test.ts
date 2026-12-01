@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { INGEST_MS, MAX_WAIT_SEC, SETTLE_SEC, WAITING } from '../../server/game/closing.ts';
+import { INGEST_MS, MAX_WAIT_SEC, SETTLE_SEC, WAITING, WRITTEN_SETTLE_MS } from '../../server/game/closing.ts';
 import { stories, watchOf } from '../../server/game/content.ts';
 import { createGame, GameError } from '../../server/game/engine.ts';
 import { openingRun, seedOf, SKIP_AFTER_MIN, SKIP_INCIDENT_MIN, SKIP_RECOVERY_MIN, skipRun } from '../../server/game/history.ts';
@@ -43,6 +43,8 @@ interface FakeSimulator extends Simulator {
   runId: string | null;
   down: boolean;
   runs: number;
+  /** What the generator says about the history being written. */
+  written: number | null;
 }
 
 function fakeSimulator() {
@@ -52,9 +54,13 @@ function fakeSimulator() {
     runId: null,
     down: false,
     runs: 0,
+    written: null,
     async health() {
       if (sim.down) throw new Error('unreachable');
       return { running: true, runId: sim.runId };
+    },
+    async progress() {
+      return sim.written;
     },
     async startRun(run) {
       if (sim.down) throw new Error('unreachable');
@@ -772,6 +778,25 @@ describe('skipping ahead', () => {
     expect((await game(engine)).writing).toBeNull();
   });
 
+  it('passes on how far the generator has got with the history, and nothing once it is written', async () => {
+    const engine = await recovering();
+    expect((await game(engine)).writingProgress).toBeNull();
+    const seen: (number | null)[] = [];
+    const write = sim.startRun;
+    sim.startRun = async (run) => {
+      sim.written = 0.4;
+      seen.push((await engine.view()).game!.writingProgress);
+      // The generator cannot say: the lab shows a bar of unknown length.
+      sim.written = null;
+      seen.push((await engine.view()).game!.writingProgress);
+      return write(run);
+    };
+    await engine.skip();
+    expect(seen).toEqual([0.4, null]);
+    sim.written = 0.9;
+    expect((await game(engine)).writingProgress).toBeNull();
+  });
+
   it('does not call the simulation lost when a run is begun while it is being asked', async () => {
     const engine = await recovering();
     const health = sim.health;
@@ -825,7 +850,7 @@ describe('the result', () => {
     const { debrief, runId } = await game(engine);
     expect(debrief).toMatchObject({ runId, finishedAtMs: clock, rating: design.nodes['n-AAA'].assessment!.localTier });
     // Each live close also waits for the history it writes to arrive.
-    expect(debrief!.finishedAtMs - debrief!.startedAtMs).toBe(3 * (40_000 + SETTLED_MS + INGEST_MS));
+    expect(debrief!.finishedAtMs - debrief!.startedAtMs).toBe(3 * (40_000 + SETTLED_MS + WRITTEN_SETTLE_MS));
     expect(debrief!.incidents).toHaveLength(3);
     for (const [i, incident] of debrief!.incidents.entries()) {
       const { cause, from } = WALK[i];

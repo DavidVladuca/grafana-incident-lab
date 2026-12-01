@@ -65,10 +65,14 @@ export async function assessClosing(sources: Sources, change: Change, nowMs: num
   return { settled, canClose: settled || overdue, waiting, health, verdict };
 }
 
-/** How often, and how many times, a newly written history is read until its last minute has arrived. */
-export const WRITTEN_READ_EVERY_MS = 5_000;
-export const WRITTEN_READS = 9;
-/** After a new history, its newest samples may still be on their way to the stores. */
+/**
+ * A history just written is read after a short wait, and again until its last minute has arrived. Measured on the live
+ * stack, it is readable about half a second after the generator has written it; the waits only allow for a slow machine.
+ */
+export const WRITTEN_SETTLE_MS = 2_000;
+export const WRITTEN_READ_EVERY_MS = 2_000;
+export const WRITTEN_READS = 15;
+/** A live run's newest samples may still be on their way to the stores for this long. */
 export const INGEST_MS = 10_000;
 
 /**
@@ -76,7 +80,7 @@ export const INGEST_MS = 10_000;
  * reading when the telemetry never answered: closing does not depend on it.
  */
 export async function readWritten(metrics: Sources['metrics'], runId: string, appliedAtMs: number, sleep: (ms: number) => Promise<void>): Promise<Health> {
-  await sleep(INGEST_MS);
+  await sleep(WRITTEN_SETTLE_MS);
   let latest = NO_HEALTH;
   for (let read = 1; ; read++) {
     const reading = await readWindow(metrics, runId, appliedAtMs).catch((error: unknown) => (console.error(error), null));

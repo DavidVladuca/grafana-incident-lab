@@ -149,7 +149,7 @@ export default function App() {
     <div className="app">
       <Header current={playing.incidentNumber} total={playing.incidentCount} onNewGame={() => setLeaving(true)} />
       {/* The server says so too, so a reload during the wait keeps it on screen. */}
-      {(jump ?? playing.writing) && <TimeSkip kind={(jump ?? playing.writing)!} />}
+      {(jump ?? playing.writing) && <TimeSkip kind={(jump ?? playing.writing)!} progress={playing.writingProgress} />}
 
       {/* The report page covers the workspace; the shop stays loaded underneath. */}
       <main className={`workspace${reportOpen ? ' workspace--report' : ''}`}>

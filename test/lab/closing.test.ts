@@ -2,7 +2,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { assessClosing, INGEST_MS, MAX_WAIT_SEC, readingsOf, readWritten, SETTLE_SEC, WRITTEN_READ_EVERY_MS, WRITTEN_READS } from '../../server/game/closing.ts';
+import { assessClosing, MAX_WAIT_SEC, readingsOf, readWritten, SETTLE_SEC, WRITTEN_READ_EVERY_MS, WRITTEN_READS, WRITTEN_SETTLE_MS } from '../../server/game/closing.ts';
 import { watchOf } from '../../server/game/content.ts';
 import { changedSettings, effectChecks, inEffect, type Change, type Sources } from '../../server/game/effects.ts';
 import { healthQueries, NO_HEALTH, type Health } from '../../server/game/health.ts';
@@ -170,7 +170,7 @@ describe('closing', () => {
       expect(health.failedCheckouts).toBeCloseTo(0.1);
       expect(health.checkoutSec).toBeCloseTo(0.3);
       expect(health).toMatchObject({ checkoutsPerSec: 100, restarts: 3 });
-      expect(waits).toEqual([INGEST_MS]);
+      expect(waits).toEqual([WRITTEN_SETTLE_MS]);
     });
 
     it('are read again until the last minute has arrived', async () => {
@@ -179,7 +179,7 @@ describe('closing', () => {
       const late: Sources['metrics'] = {
         query: async (expr, atMs) => (expr === healthQueries('r-test').checkoutsPerSec && atMs === APPLIED + 15 * 60_000 && ++asked < 3 ? null : world.query(expr, atMs)),
       };
-      expect((await read(late)).waits).toEqual([INGEST_MS, WRITTEN_READ_EVERY_MS, WRITTEN_READ_EVERY_MS]);
+      expect((await read(late)).waits).toEqual([WRITTEN_SETTLE_MS, WRITTEN_READ_EVERY_MS, WRITTEN_READ_EVERY_MS]);
     });
 
     it('come back empty when the metrics never answer', async () => {

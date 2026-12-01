@@ -82,6 +82,8 @@ export class Runner {
   private sink: Sink;
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  /** The history being written: how far it must go, and the engine that goes there. */
+  private writing: { engine: Engine; fromMs: number; toMs: number } | null = null;
   private currentRunId = 'none';
   private defaults: NonNullable<RunnerOptions['defaults']>;
 
@@ -98,6 +100,13 @@ export class Runner {
 
   loopRunning(): boolean {
     return this.timer !== null;
+  }
+
+  /** How far the history of a run being started has got, from 0 to 1; null when none is being written. */
+  writingProgress(): number | null {
+    const w = this.writing;
+    if (!w) return null;
+    return Math.min(1, Math.max(0, (w.engine.lastTickEnd - w.fromMs) / Math.max(1, w.toMs - w.fromMs)));
   }
 
   /**
@@ -151,19 +160,24 @@ export class Runner {
     });
     this.engine = engine;
     const upToNow = () => Math.floor(this.clock.now() / dt) * dt;
-    if (steps) {
-      for (const step of steps) {
-        await engine.advanceTo(Math.floor((now - step.atMinutesAgo * 60_000) / dt) * dt, 20);
-        if (step.state) engine.applyState(step.state, engine.lastTickEnd);
-        if (step.scenario) engine.applyScenario(step.scenario);
+    this.writing = { engine, fromMs: startMs, toMs: now };
+    try {
+      if (steps) {
+        for (const step of steps) {
+          await engine.advanceTo(Math.floor((now - step.atMinutesAgo * 60_000) / dt) * dt, 20);
+          if (step.state) engine.applyState(step.state, engine.lastTickEnd);
+          if (step.scenario) engine.applyScenario(step.scenario);
+        }
+        await engine.advanceTo(upToNow(), 20);
+      } else if (backfillMin > 0) {
+        await engine.advanceTo(leadMin > 0 ? Math.floor((now - leadMin * 60_000) / dt) * dt : upToNow(), 20);
+        // Incident 1's "new deployment goes live" is a real, visible deploy in the data.
+        engine.applyState(state, engine.lastTickEnd);
+        engine.applyScenario(scenario);
+        if (leadMin > 0) await engine.advanceTo(upToNow(), 20);
       }
-      await engine.advanceTo(upToNow(), 20);
-    } else if (backfillMin > 0) {
-      await engine.advanceTo(leadMin > 0 ? Math.floor((now - leadMin * 60_000) / dt) * dt : upToNow(), 20);
-      // Incident 1's "new deployment goes live" is a real, visible deploy in the data.
-      engine.applyState(state, engine.lastTickEnd);
-      engine.applyScenario(scenario);
-      if (leadMin > 0) await engine.advanceTo(upToNow(), 20);
+    } finally {
+      this.writing = null;
     }
     this.startLoop(engine);
     return { ok: true, value: { runId, seed, state: engine.state, scenario: engine.scenario, backfillMinutes: backfillMin, leadMinutes: leadMin, startedAt: new Date(startMs).toISOString(), transitions: engine.status().transitions } };

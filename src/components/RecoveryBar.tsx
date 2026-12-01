@@ -89,7 +89,7 @@ export function RecoveryBar({ action, recovery, outcome, unsettled, onClose, onS
 
       <div className="remediation__choose">
         <h3 className="remediation__heading">{outcome ? closedText.readings : `Applied: ${action}`}</h3>
-        <ul className="checks">
+        <ul className={`checks${outcome ? ' checks--readings' : ''}`}>
           {outcome
             ? outcome.readings.map((reading) => (
                 <li key={reading.label} className="check">
