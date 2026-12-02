@@ -2228,22 +2228,27 @@ button:focus-visible,
   padding: 24px 0;
 }
 
+/* Spacing: 24 px between the major blocks (title, rating, totals, cards, risks, button); less only for a note that belongs to
+   the block above it. */
 .debrief .start__title {
-  margin: 0;
+  margin: 0 0 24px;
   text-align: center;
 }
 
+/* The five totals and the note on how failed requests are counted belong together; the space comes after both. */
+.debrief__summary {
+  margin: 24px 0;
+}
+
 .debrief__totals {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
   gap: 10px;
-  margin: 18px 0;
+  margin: 0;
 }
 
 .debrief__totals > div {
-  min-width: 130px;
-  padding: 10px 16px;
+  padding: 10px 8px;
   border: 1px solid var(--border-option);
   border-radius: var(--radius);
   background: var(--bg-option);
@@ -2261,27 +2266,97 @@ button:focus-visible,
 
 .debrief__totals dd {
   margin-top: 2px;
-  font-size: 20px;
+  /* 20 px on a wide window; down to 16 px so that "6 min 45 s" stays on one line when the five tiles are at their narrowest. */
+  font-size: clamp(16px, 1.9vw, 20px);
+  white-space: nowrap;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .debrief__counting {
-  margin: -8px 0 14px;
+  margin: 8px 0 0;
   text-align: center;
   color: var(--text-tertiary);
 }
 
+/* The cards share their rows (subgrid; the rows are placed in EndScreen.tsx), so a text that wraps in one card moves the same
+   row down in all of them. The gap between rows is the cards' own, and a card keeps a margin below it when they wrap. */
 .debrief__incidents {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
+  column-gap: 14px;
+}
+
+.debrief__incidents > .result__card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  row-gap: 8px;
+  align-content: start;
+  margin-bottom: 14px;
+}
+
+.debrief__incidents > .result__card > * {
+  margin: 0;
 }
 
 .debrief__facts {
+  display: contents;
+}
+
+.debrief__incidents .debrief__sub {
+  margin-top: 8px;
+}
+
+/* What the player did: Cause and Action are stacked, since they can run to two lines; the short facts are one line each. */
+.debrief__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.debrief__line dt {
+  flex: none;
+}
+
+.debrief__line dd {
+  text-align: right;
+}
+
+/* The four measurements of the 15 minutes after the action, as tiles. */
+.debrief__incidents .debrief__readings .debrief__sub {
+  margin: 8px 0 6px;
+}
+
+.debrief__tiles {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin: 10px 0 0;
+  margin: 0;
+}
+
+.debrief__tiles > div {
+  padding: 8px 10px;
+  border: 1px solid var(--border-option);
+  border-radius: var(--radius);
+  background: var(--bg-option);
+}
+
+.debrief__tiles dd {
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+/* The link is the card's footer: the blank space the shared rows leave above it reads as padding. */
+.debrief__incidents .debrief__link {
+  display: flex;
+  align-self: end;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-option);
 }
 
 .debrief__facts dd {
@@ -2299,6 +2374,9 @@ button:focus-visible,
 .debrief__reports {
   display: flex;
   flex-wrap: wrap;
+  /* The row is as tall as the card with the most chips; a chip keeps its own height. */
+  align-items: flex-start;
+  align-content: flex-start;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -2312,10 +2390,141 @@ button:focus-visible,
   color: var(--text-secondary);
 }
 
+/* How good a result is: green, soft green, amber, red; grey for a rating the lab does not know. The same hues as the close bar
+   (.remediation--closed and the like). Text in --tone on --tone-tint stays above 4.5:1. */
+.tone--good {
+  --tone: #3fb950;
+  --tone-tint: #15291c;
+  --tone-edge: #2a4a33;
+}
+
+.tone--fine {
+  --tone: #4fd1b0;
+  --tone-tint: #12292a;
+  --tone-edge: #20504a;
+}
+
+.tone--warn {
+  --tone: #f0b429;
+  --tone-tint: #2c2510;
+  --tone-edge: #50401a;
+}
+
+.tone--bad {
+  --tone: #f85149;
+  --tone-tint: #321b1b;
+  --tone-edge: #5b2c2c;
+}
+
+.tone--neutral {
+  --tone: #b6bac0;
+  --tone-tint: #23272d;
+  --tone-edge: #383c42;
+}
+
+/* Text for screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+
+/* The pill always sits under the title, so the facts of the three cards line up. */
+.debrief__card-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.debrief__card-head .result__card-title {
+  margin: 0;
+}
+
+.verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--tone-edge);
+  border-radius: 999px;
+  background: var(--tone-tint);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tone);
+  white-space: nowrap;
+}
+
+/* The rating of the whole game, the first thing the player reads. */
+.rating {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0;
+  padding: 18px 24px;
+  border: 1px solid var(--tone-edge);
+  border-radius: var(--radius-lg);
+  background: var(--tone-tint);
+}
+
+/* The coloured edge is a straight bar clipped by the rounded corners; as a border it would taper to a point at each corner. */
+.rating {
+  position: relative;
+  overflow: hidden;
+}
+
+.rating::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 6px;
+  background: var(--tone);
+}
+
+/* Lines of about 85 characters at most: across the whole banner they would run to 170. */
+.rating > div {
+  max-width: 85ch;
+}
+
+.rating > svg {
+  flex-shrink: 0;
+  color: var(--tone);
+}
+
+.rating__caption {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.rating__value {
+  margin: 2px 0 4px;
+  font-size: 34px;
+  line-height: 40px;
+  font-weight: 700;
+  color: var(--tone);
+}
+
+.rating__why {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.rating .debrief__note {
+  margin-top: 6px;
+  color: var(--text-secondary);
+}
+
 .debrief__risks {
   display: flex;
   gap: 14px;
-  margin-top: 14px;
+  margin-top: 10px;
   padding: 16px;
   border: 1px solid var(--border-option);
   border-radius: var(--radius);
@@ -2340,7 +2549,7 @@ button:focus-visible,
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-top: 18px;
+  margin-top: 24px;
 }
 
 .debrief__link {

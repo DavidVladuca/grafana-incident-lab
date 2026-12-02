@@ -44,7 +44,7 @@ export function IncidentPanel({ number, incident }: { number: number; incident: 
   return (
     <aside className="incident">
       <h1 className="incident__title">
-        Incident {String(number).padStart(2, '0')} — {incident.title}
+        Incident {String(number).padStart(2, '0')}: {incident.title}
       </h1>
       <p className="incident__summary">{incident.summary}</p>
 

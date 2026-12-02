@@ -1,8 +1,17 @@
-import { ArrowUpRight, RotateCcw, ShieldAlert } from 'lucide-react';
+import { ArrowUpRight, CircleCheck, CircleX, Info, RotateCcw, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { grafanaUrlAt } from '../game/services';
 import type { Debrief, IncidentDebrief } from '../game/session';
 import { verdictNames } from './ReportResult';
-import { healthVerdictNames } from '../data/verdicts';
+import { closedText, healthVerdictNames, toneOfRating, verdictTone, type Tone } from '../data/verdicts';
+
+/** The icon of a tone, so that colour is never the only signal. */
+function ToneIcon({ tone, size }: { tone: Tone; size: number }) {
+  const props = { size, strokeWidth: 2, 'aria-hidden': true };
+  if (tone === 'bad') return <CircleX {...props} />;
+  if (tone === 'warn') return <TriangleAlert {...props} />;
+  if (tone === 'neutral') return <Info {...props} />;
+  return <CircleCheck {...props} />;
+}
 
 interface EndScreenProps {
   debrief: Debrief;
@@ -22,33 +31,68 @@ function share(part: number, whole: number) {
 const requestsText = (requests: IncidentDebrief['requests']) =>
   requests ? `${number(requests.failed)} of ${number(requests.total)} (${share(requests.failed, requests.total)})` : 'Not available';
 
-function IncidentCard({ index, incident }: { index: number; incident: IncidentDebrief }) {
-  const facts: [string, string][] = [
-    ['Cause', incident.cause],
-    ['Action', incident.action],
-    ['Cause found after', duration(incident.toDiagnosisSec)],
-    ['Closed', incident.skipped ? 'Skipped ahead 15 minutes' : `Watched live, after ${duration(incident.toCloseSec)}`],
-    ['Early calls', number(incident.earlyCalls)],
-    ['Failed requests', requestsText(incident.requests)],
-    ['Result, 15 minutes after', healthVerdictNames[incident.verdict]],
-    ...incident.readings.map((r): [string, string] => [r.label, r.value]),
-  ];
+/** What the player did, a line each: the label on the left, the answer on the right. */
+const linesOf = (incident: IncidentDebrief): [string, string][] => [
+  ['Cause found after', duration(incident.toDiagnosisSec)],
+  ['Closed', incident.skipped ? 'Skipped ahead 15 minutes' : `Watched live, after ${duration(incident.toCloseSec)}`],
+  ['Early calls', number(incident.earlyCalls)],
+  ['Failed requests', requestsText(incident.requests)],
+];
+
+/**
+ * The cards share their rows (CSS subgrid), so what one card writes on two lines does not push the rest of it out of line
+ * with the others. A card has the same rows whatever it says: head, cause, action, four lines, the readings, the reports,
+ * their note (only when some card has one) and the Grafana link, which is last and so also how many rows a card spans.
+ */
+const ROW = { head: 1, cause: 2, action: 3, lines: 4, readings: 8, reports: 9, chips: 10, note: 11 };
+const linkRow = (note: boolean) => (note ? 12 : 11);
+
+function IncidentCard({ index, incident, note }: { index: number; incident: IncidentDebrief; note: boolean }) {
+  const tone = verdictTone[incident.verdict];
 
   return (
-    <section className="result__card">
-      <h2 className="result__card-title">
-        Incident {String(index + 1).padStart(2, '0')} — {incident.title}
-      </h2>
+    <section className={`result__card tone--${tone}`} style={{ gridRow: `span ${linkRow(note)}` }}>
+      <div className="debrief__card-head" style={{ gridRow: ROW.head }}>
+        <h2 className="result__card-title">
+          Incident {String(index + 1).padStart(2, '0')}: {incident.title}
+        </h2>
+        <span className="verdict-pill" title="The shop over the 15 minutes after your action">
+          <ToneIcon tone={tone} size={14} />
+          <span className="sr-only">Result, 15 minutes after: </span>
+          {healthVerdictNames[incident.verdict]}
+        </span>
+      </div>
       <dl className="debrief__facts">
-        {facts.map(([name, value]) => (
-          <div key={name}>
+        <div style={{ gridRow: ROW.cause }}>
+          <dt>Cause</dt>
+          <dd>{incident.cause}</dd>
+        </div>
+        <div style={{ gridRow: ROW.action }}>
+          <dt>Action</dt>
+          <dd>{incident.action}</dd>
+        </div>
+        {linesOf(incident).map(([name, value], i) => (
+          <div key={name} className="debrief__line" style={{ gridRow: ROW.lines + i }}>
             <dt>{name}</dt>
             <dd>{value}</dd>
           </div>
         ))}
       </dl>
-      <h3 className="debrief__sub">Your reports{incident.firstTry && ' · right first time'}</h3>
-      <ol className="debrief__reports">
+      <section className="debrief__readings" style={{ gridRow: ROW.readings }}>
+        <h3 className="debrief__sub">{closedText.readings}</h3>
+        <dl className="debrief__tiles">
+          {incident.readings.map((r) => (
+            <div key={r.label}>
+              <dt>{r.label}</dt>
+              <dd>{r.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <h3 className="debrief__sub" style={{ gridRow: ROW.reports }}>
+        Your reports{incident.firstTry && ' · right first time'}
+      </h3>
+      <ol className="debrief__reports" style={{ gridRow: ROW.chips }}>
         {incident.reports.map((report, i) => (
           <li key={i} className={`chip chip--${report.verdict}`}>
             {report.label} · {verdictNames[report.verdict]}
@@ -56,9 +100,11 @@ function IncidentCard({ index, incident }: { index: number; incident: IncidentDe
         ))}
       </ol>
       {incident.closeCauses.length > 0 && (
-        <p className="debrief__note">Also true here, though not the cause: {incident.closeCauses.join(', ')}.</p>
+        <p className="debrief__note" style={{ gridRow: ROW.note }}>
+          Also true here, though not the cause: {incident.closeCauses.join(', ')}.
+        </p>
       )}
-      <a className="debrief__link" href={grafanaUrlAt(incident.review)} target="_blank" rel="noopener noreferrer">
+      <a className="debrief__link" style={{ gridRow: linkRow(note) }} href={grafanaUrlAt(incident.review)} target="_blank" rel="noopener noreferrer">
         Review in Grafana
         <ArrowUpRight size={14} strokeWidth={2} />
       </a>
@@ -71,6 +117,8 @@ export function EndScreen({ debrief, onPlayAgain, starting, error }: EndScreenPr
   const { incidents } = debrief;
   const sum = (value: (incident: IncidentDebrief) => number) => incidents.reduce((total, i) => total + value(i), 0);
   const counted = incidents.every((i) => i.requests);
+  const ratingTone = toneOfRating(debrief.rating);
+  const note = incidents.some((i) => i.closeCauses.length > 0);
 
   const totals: [string, string][] = [
     ['Time played', duration(Math.round((debrief.finishedAtMs - debrief.startedAtMs) / 1000))],
@@ -85,22 +133,40 @@ export function EndScreen({ debrief, onPlayAgain, starting, error }: EndScreenPr
       <div className="debrief__inner">
         <h1 className="start__title">All three incidents closed</h1>
 
-        <dl className="debrief__totals">
-          {totals.map(([name, value]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <section className={`rating tone--${ratingTone}`} aria-label="Rating of your side of the system">
+          <ToneIcon tone={ratingTone} size={44} />
+          <div>
+            <div className="rating__caption">Rating of your side of the system</div>
+            <div className="rating__value">{debrief.rating}</div>
+            <p className="rating__why">
+              {incidents.every((i) => i.verdict === 'stable')
+                ? 'Every incident closed stable. The rating goes with the risks listed below.'
+                : 'The rating goes with how the incidents ended and the risks listed below.'}
+            </p>
+            <p className="debrief__note">
+              {debrief.providerStillSlow && 'It does not cover the payment provider: it is still slow and sometimes fails, and nothing on your side fixes that. '}
+              The rating and the risks come from the design’s reference assessment; they were not simulated.
+            </p>
+          </div>
+        </section>
 
-        <p className="debrief__note debrief__counting">
-          Failed requests are those the shop answered with an error. Connections dropped when a pod crashes are not counted.
-        </p>
+        <div className="debrief__summary">
+          <dl className="debrief__totals">
+            {totals.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="debrief__note debrief__counting">
+            Failed requests are those the shop answered with an error. Connections dropped when a pod crashes are not counted.
+          </p>
+        </div>
 
         <div className="debrief__incidents">
           {incidents.map((incident, i) => (
-            <IncidentCard key={incident.title} index={i} incident={incident} />
+            <IncidentCard key={incident.title} index={i} incident={incident} note={note} />
           ))}
         </div>
 
@@ -113,11 +179,6 @@ export function EndScreen({ debrief, onPlayAgain, starting, error }: EndScreenPr
                 <li key={risk}>{risk}</li>
               ))}
             </ul>
-            <p className="debrief__note">
-              Rating of your side of the system: <strong>{debrief.rating}</strong>.{' '}
-              {debrief.providerStillSlow && 'It does not cover the payment provider: it is still slow and sometimes fails, and nothing on your side fixes that. '}
-              The rating and the risks come from the design’s reference assessment; they were not simulated.
-            </p>
           </div>
         </section>
 
